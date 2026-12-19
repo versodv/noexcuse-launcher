@@ -1,0 +1,40 @@
+#include <winver.h>
+#include "version.h"
+
+// Application icon
+1 ICON "../assets/noexcuse.ico"
+
+// Embedded modern UI resources (standalone single-file EXE!)
+101 RCDATA "../ui/index.html"
+102 RCDATA "../ui/styles.css"
+103 RCDATA "../ui/app.js"
+104 RCDATA "../assets/noexcuse.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION NE_LAUNCHER_VER_MAJOR,NE_LAUNCHER_VER_MINOR,NE_LAUNCHER_VER_PATCH,NE_LAUNCHER_VER_BUILD
+ PRODUCTVERSION NE_LAUNCHER_VER_MAJOR,NE_LAUNCHER_VER_MINOR,NE_LAUNCHER_VER_PATCH,NE_LAUNCHER_VER_BUILD
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "versodv\0"
+            VALUE "FileDescription", "NoExcuse Launcher - Unified Manager for NoExcuse-FG & NoExcuse-SR\0"
+            VALUE "FileVersion", NE_LAUNCHER_VER_FILE_STR "\0"
+            VALUE "InternalName", "NoExcuseLauncher.exe\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 versodv - All Rights Reserved (Source-Available)\0"
+            VALUE "OriginalFilename", "NoExcuseLauncher.exe\0"
+            VALUE "ProductName", "NoExcuse Launcher\0"
+            VALUE "ProductVersion", NE_LAUNCHER_VER_STR "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

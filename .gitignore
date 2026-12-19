@@ -1,0 +1,8 @@
+# Compiled binaries and build outputs (never commit!)
+*.exe
+*.dll
+*.o
+*.obj
+*.log
+build/
+dist/
