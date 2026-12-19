@@ -42,7 +42,7 @@
         <img src="/favicon.ico" alt="NoExcuse" class="brand-logo" />
         <div class="brand-text">
           <div class="brand-title">NoExcuse</div>
-          <div class="brand-sub" id="launcherVerSub">Launcher v1.0.0</div>
+          <div class="brand-sub" id="launcherVerSub">Launcher v1.1.0</div>
         </div>
       </div>
 
@@ -186,8 +186,16 @@
         </div>
 
         <div class="panel glass">
-          <h3 data-i18n="themeHeading">Tema</h3>
+          <div class="theme-panel-head">
+            <h3 data-i18n="themeHeading">Tema</h3>
+            <label class="theme-sync-toggle">
+              <span data-i18n="optSyncTheme">Overlay Temasını Senkronize Et</span>
+              <input type="checkbox" id="optSyncTheme" checked />
+              <span class="switch"></span>
+            </label>
+          </div>
           <div class="theme-grid" id="themeGrid"></div>
+          <p class="theme-sync-hint" data-i18n="optSyncThemeHint">Açıkken Launcher ve oyun içi NoExcuse-FG overlay teması birlikte değişir. Kapatarak ikisini ayrı temalarda kullanabilirsiniz.</p>
         </div>
 
         <div class="panel-grid">
@@ -328,6 +336,7 @@
               <select id="defFgTheme">
                 <option value="vice">VICE</option><option value="fluent">FLUENT</option><option value="tactical">TACTICAL</option>
                 <option value="minimal">MINIMAL</option><option value="compact">COMPACT</option><option value="classic">CLASSIC</option>
+                <option value="crimson">CRIMSON</option><option value="light">LIGHT</option>
               </select>
             </div>
             <div class="field mt-sm">

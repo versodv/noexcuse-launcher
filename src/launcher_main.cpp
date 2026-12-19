@@ -36,7 +36,10 @@ struct AppState {
     std::wstring coversDir;
     std::wstring packagesDir;
     std::wstring settingsPath;
+    std::wstring themeSyncPath;
     std::wstring logPath;
+    uint64_t     themeSyncLastWrite = 0;
+    int          themeSyncLastSeq   = 0;
     std::string  authToken;
     std::string  gpuName;
     std::string  windowsVersion;
@@ -108,9 +111,111 @@ static std::string detectGpuName() {
     return best;
 }
 
+static void saveSettingsLocked();
+static bool writeIniBatchSafe(const std::wstring& iniPath, const std::string& section,
+                              const std::vector<std::pair<std::string, std::string>>& kvs,
+                              std::string& outErr);
+
+static std::string normalizeThemeName(const std::string& raw) {
+    std::string s = wutil::toLower(wutil::trim(raw));
+    if (s == "oled") return "minimal";
+    if (s == "vice" || s == "fluent" || s == "tactical" || s == "minimal" ||
+        s == "compact" || s == "classic" || s == "crimson" || s == "light") {
+        return s;
+    }
+    return "vice";
+}
+
+static uint64_t getFileWriteTime64(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return 0;
+    return (uint64_t(fad.ftLastWriteTime.dwHighDateTime) << 32) | uint64_t(fad.ftLastWriteTime.dwLowDateTime);
+}
+
+static void writeThemeSyncIniLocked(bool syncEnabled, const std::string& theme, bool updateThemeValue) {
+    if (g_app.themeSyncPath.empty()) return;
+    int curSeq = (int)GetPrivateProfileIntW(L"ThemeSync", L"Seq", 0, g_app.themeSyncPath.c_str());
+    int nextSeq = std::max(curSeq, g_app.themeSyncLastSeq) + 1;
+    WritePrivateProfileStringW(L"ThemeSync", L"SyncEnabled", syncEnabled ? L"1" : L"0", g_app.themeSyncPath.c_str());
+    if (updateThemeValue) {
+        std::wstring wTh = wutil::utf8ToWide(normalizeThemeName(theme));
+        WritePrivateProfileStringW(L"ThemeSync", L"Theme", wTh.c_str(), g_app.themeSyncPath.c_str());
+        WritePrivateProfileStringW(L"ThemeSync", L"UpdatedBy", L"launcher", g_app.themeSyncPath.c_str());
+    }
+    std::wstring wSeq = std::to_wstring(nextSeq);
+    WritePrivateProfileStringW(L"ThemeSync", L"Seq", wSeq.c_str(), g_app.themeSyncPath.c_str());
+    g_app.themeSyncLastSeq = nextSeq;
+    g_app.themeSyncLastWrite = getFileWriteTime64(g_app.themeSyncPath);
+}
+
+static void propagateThemeToGamesAsync(const std::string& theme) {
+    std::string norm = normalizeThemeName(theme);
+    std::vector<std::wstring> dllDirs;
+    {
+        std::lock_guard<std::mutex> lk(g_app.mtx);
+        for (const auto& g : g_app.games) {
+            if (g.fgInstalled && !g.dllDir.empty()) dllDirs.push_back(wutil::utf8ToWide(g.dllDir));
+        }
+    }
+    if (dllDirs.empty()) return;
+    std::thread([dllDirs = std::move(dllDirs), norm]() {
+        for (const auto& d : dllDirs) {
+            std::wstring p = d + L"\\rdna3_mlfg.ini";
+            if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            std::string err;
+            writeIniBatchSafe(p, "Settings", {{"OverlayTheme", norm}}, err);
+        }
+    }).detach();
+}
+
+static bool pollThemeSyncFromDisk() {
+    if (g_app.themeSyncPath.empty()) return false;
+    uint64_t wt = getFileWriteTime64(g_app.themeSyncPath);
+    if (wt == 0 || wt == g_app.themeSyncLastWrite) return false;
+
+    int seq = (int)GetPrivateProfileIntW(L"ThemeSync", L"Seq", 0, g_app.themeSyncPath.c_str());
+    bool syncEnabled = GetPrivateProfileIntW(L"ThemeSync", L"SyncEnabled", 1, g_app.themeSyncPath.c_str()) != 0;
+    wchar_t thBuf[64] = {}, byBuf[64] = {};
+    GetPrivateProfileStringW(L"ThemeSync", L"Theme", L"", thBuf, 64, g_app.themeSyncPath.c_str());
+    GetPrivateProfileStringW(L"ThemeSync", L"UpdatedBy", L"", byBuf, 64, g_app.themeSyncPath.c_str());
+    std::string th = wutil::wideToUtf8(thBuf);
+    std::string by = wutil::toLower(wutil::wideToUtf8(byBuf));
+
+    bool changed = false;
+    std::string propagateTh;
+    {
+        std::lock_guard<std::mutex> lk(g_app.mtx);
+        g_app.themeSyncLastWrite = wt;
+        if (seq > g_app.themeSyncLastSeq) {
+            g_app.themeSyncLastSeq = seq;
+            bool curSync = g_app.settings.getBool("syncThemeWithOverlay", true);
+            if (curSync != syncEnabled) {
+                g_app.settings["syncThemeWithOverlay"] = jmini::Value::makeBool(syncEnabled);
+                changed = true;
+            }
+            if (syncEnabled && !th.empty() && by == "overlay") {
+                std::string norm = normalizeThemeName(th);
+                if (normalizeThemeName(g_app.settings.getStr("theme", "vice")) != norm) {
+                    g_app.settings["theme"] = jmini::Value::makeStr(norm);
+                    g_app.settings["accentColor"] = jmini::Value::makeStr("");
+                    if (auto* dfg = g_app.settings.get("defaultFgConfig"); dfg && dfg->isObj()) {
+                        g_app.settings["defaultFgConfig"]["theme"] = jmini::Value::makeStr(norm);
+                    }
+                    changed = true;
+                    propagateTh = norm;
+                }
+            }
+            if (changed) saveSettingsLocked();
+        }
+    }
+    if (!propagateTh.empty()) propagateThemeToGamesAsync(propagateTh);
+    return changed;
+}
+
 static jmini::Value defaultSettings() {
     jmini::Value s = jmini::Value::makeObj();
-    s["theme"]               = jmini::Value::makeStr("vice");
+    s["theme"]                = jmini::Value::makeStr("vice");
+    s["syncThemeWithOverlay"] = jmini::Value::makeBool(true);
     s["accentColor"]         = jmini::Value::makeStr("");
     s["cardSize"]            = jmini::Value::makeStr("normal");   // compact, normal, large
     s["coverStyle"]          = jmini::Value::makeStr("portrait"); // portrait, landscape
@@ -138,10 +243,21 @@ static void loadSettings() {
     if (!txt.empty() && jmini::parse(txt, loaded) && loaded.isObj()) {
         for (const auto& kv : loaded.obj) def[kv.first] = kv.second;
     }
+    def["theme"] = jmini::Value::makeStr(normalizeThemeName(def.getStr("theme", "vice")));
     def["startWithWindows"] = jmini::Value::makeBool(wutil::getRunAtStartup());
     g_app.minimizeToTray.store(def.getBool("minimizeToTray", false));
-    std::lock_guard<std::mutex> lk(g_app.mtx);
-    g_app.settings = std::move(def);
+    {
+        std::lock_guard<std::mutex> lk(g_app.mtx);
+        g_app.settings = std::move(def);
+    }
+    // Reconcile with shared theme_sync.ini on startup
+    if (GetFileAttributesW(g_app.themeSyncPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        pollThemeSyncFromDisk();
+    } else {
+        std::lock_guard<std::mutex> lk(g_app.mtx);
+        writeThemeSyncIniLocked(g_app.settings.getBool("syncThemeWithOverlay", true),
+                                g_app.settings.getStr("theme", "vice"), true);
+    }
 }
 
 static void saveSettingsLocked() {
@@ -650,7 +766,15 @@ static void handleClient(SOCKET sock) {
     g_app.sawClientPing.store(true);
 
     if (method == "POST" && path == "/api/ping") {
-        jmini::Value ok = jmini::Value::makeObj(); ok["ok"] = jmini::Value::makeBool(true);
+        bool synced = pollThemeSyncFromDisk();
+        jmini::Value ok = jmini::Value::makeObj();
+        ok["ok"] = jmini::Value::makeBool(true);
+        {
+            std::lock_guard<std::mutex> lk(g_app.mtx);
+            ok["theme"] = jmini::Value::makeStr(normalizeThemeName(g_app.settings.getStr("theme", "vice")));
+            ok["syncThemeWithOverlay"] = jmini::Value::makeBool(g_app.settings.getBool("syncThemeWithOverlay", true));
+        }
+        if (synced) ok["themeChanged"] = jmini::Value::makeBool(true);
         sendJson(sock, 200, ok);
         closesocket(sock); return;
     }
@@ -670,6 +794,7 @@ static void handleClient(SOCKET sock) {
     }
 
     if (method == "GET" && path == "/api/state") {
+        pollThemeSyncFromDisk();
         sendJson(sock, 200, buildStateJson());
         closesocket(sock); return;
     }
@@ -1514,11 +1639,25 @@ static void handleClient(SOCKET sock) {
 
     if (method == "POST" && path == "/api/settings") {
         jmini::Value reqJ;
+        std::string syncThemeToPropagate;
         if (jmini::parse(body, reqJ) && reqJ.isObj()) {
             std::lock_guard<std::mutex> lk(g_app.mtx);
+            bool prevSync = g_app.settings.getBool("syncThemeWithOverlay", true);
+            std::string prevTheme = normalizeThemeName(g_app.settings.getStr("theme", "vice"));
+            bool themeUpdated = false;
+            bool syncUpdated = false;
             for (const auto& kv : reqJ.obj) {
                 if (kv.first == "customFolders" || kv.first == "gameOverrides" || kv.first == "windowBounds") continue;
-                g_app.settings[kv.first] = kv.second;
+                if (kv.first == "theme" && kv.second.isStr()) {
+                    std::string norm = normalizeThemeName(kv.second.str);
+                    g_app.settings["theme"] = jmini::Value::makeStr(norm);
+                    if (norm != prevTheme) themeUpdated = true;
+                } else {
+                    g_app.settings[kv.first] = kv.second;
+                }
+                if (kv.first == "syncThemeWithOverlay" && kv.second.isBool()) {
+                    if (kv.second.b != prevSync) syncUpdated = true;
+                }
                 if (kv.first == "minimizeToTray" && kv.second.isBool()) {
                     g_app.minimizeToTray.store(kv.second.b);
                 }
@@ -1526,7 +1665,21 @@ static void handleClient(SOCKET sock) {
                     wutil::setRunAtStartup(kv.second.b);
                 }
             }
+            bool curSync = g_app.settings.getBool("syncThemeWithOverlay", true);
+            std::string curTheme = normalizeThemeName(g_app.settings.getStr("theme", "vice"));
+            if (curSync && (themeUpdated || (syncUpdated && curSync))) {
+                if (auto* dfg = g_app.settings.get("defaultFgConfig"); dfg && dfg->isObj()) {
+                    g_app.settings["defaultFgConfig"]["theme"] = jmini::Value::makeStr(curTheme);
+                }
+                writeThemeSyncIniLocked(true, curTheme, true);
+                syncThemeToPropagate = curTheme;
+            } else if (syncUpdated && !curSync) {
+                writeThemeSyncIniLocked(false, curTheme, false);
+            }
             saveSettingsLocked();
+        }
+        if (!syncThemeToPropagate.empty()) {
+            propagateThemeToGamesAsync(syncThemeToPropagate);
         }
         sendJson(sock, 200, buildStateJson());
         closesocket(sock); return;
@@ -1588,6 +1741,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     g_app.coversDir      = g_app.dataDir + L"\\covers";
     g_app.packagesDir    = g_app.dataDir + L"\\packages";
     g_app.settingsPath   = g_app.dataDir + L"\\settings.json";
+    g_app.themeSyncPath  = g_app.dataDir + L"\\theme_sync.ini";
     g_app.logPath        = g_app.dataDir + L"\\launcher.log";
     g_app.authToken      = genRandomToken();
     g_app.gpuName        = detectGpuName();

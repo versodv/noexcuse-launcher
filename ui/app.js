@@ -68,7 +68,9 @@
       btnSelfUpdate: "Otomatik Güncelle (Self-Update)", btnUpToDate: "✓ Güncel",
       btnHeroArt: "Hero Banner Seç", btnResetArt: "Görselleri Sıfırla",
       btnPickExe: "EXE Seç", btnApplyDefaultGame: "Varsayılan Şablonu Uygula",
-      diagDone: "Tanı paketi oluşturuldu!"
+      diagDone: "Tanı paketi oluşturuldu!",
+      optSyncTheme: "Overlay Temasını Senkronize Et",
+      optSyncThemeHint: "Açıkken Launcher ve oyun içi NoExcuse-FG overlay teması birlikte değişir. Kapatarak ikisini ayrı temalarda kullanabilirsiniz."
     },
     en: {
       navLibrary: "Library", navUpdates: "Updates", navCustomize: "Customize", navFolders: "Folders", navSystem: "System",
@@ -113,18 +115,27 @@
       btnSelfUpdate: "Self-Update Now", btnUpToDate: "✓ Up to date",
       btnHeroArt: "Set Hero Banner", btnResetArt: "Reset Artwork",
       btnPickExe: "Pick EXE", btnApplyDefaultGame: "Apply Default Template",
-      diagDone: "Diagnostic bundle created!"
+      diagDone: "Diagnostic bundle created!",
+      optSyncTheme: "Sync Theme with In-Game Overlay",
+      optSyncThemeHint: "When enabled, changing the theme in either the Launcher or the NoExcuse-FG overlay updates both. Turn off to use different themes."
     }
   };
 
   const THEMES = [
     { id: "vice",     name: "Vice Sunset",   accent: "#ff4ca6", swatch: "linear-gradient(135deg,#220d36 0%,#ff4ca6 52%,#34e8ff 100%)" },
-    { id: "fluent",   name: "Fluent Dark",   accent: "#52b8ff", swatch: "linear-gradient(135deg,#17202e 0%,#52b8ff 60%,#6ce5e8 100%)" },
-    { id: "tactical", name: "Tactical",      accent: "#f5b43e", swatch: "linear-gradient(135deg,#131b1f 0%,#f5b43e 55%,#38e298 100%)" },
-    { id: "oled",     name: "Midnight OLED", accent: "#a87cff", swatch: "linear-gradient(135deg,#000000 0%,#a87cff 55%,#38d9ff 100%)" },
+    { id: "fluent",   name: "Fluent Glass",  accent: "#52b8ff", swatch: "linear-gradient(135deg,#17202e 0%,#52b8ff 60%,#6ce5e8 100%)" },
+    { id: "tactical", name: "Tactical HUD",  accent: "#f5b43e", swatch: "linear-gradient(135deg,#131b1f 0%,#f5b43e 55%,#38e298 100%)" },
+    { id: "minimal",  name: "Minimal OLED",  accent: "#a87cff", swatch: "linear-gradient(135deg,#000000 0%,#a87cff 55%,#38d9ff 100%)" },
+    { id: "compact",  name: "Compact Pro",   accent: "#38bdf8", swatch: "linear-gradient(135deg,#131824 0%,#38bdf8 55%,#818cf8 100%)" },
+    { id: "classic",  name: "Classic",       accent: "#22d3ee", swatch: "linear-gradient(135deg,#080c12 0%,#22d3ee 52%,#34d399 100%)" },
     { id: "crimson",  name: "Crimson",       accent: "#ff4769", swatch: "linear-gradient(135deg,#240c13 0%,#ff4769 55%,#ffa052 100%)" },
     { id: "light",    name: "Minimal Light", accent: "#db2777", swatch: "linear-gradient(135deg,#eef2f9 0%,#db2777 58%,#0284c7 100%)" }
   ];
+  const normalizeThemeId = (id) => {
+    const k = String(id || "vice").toLowerCase();
+    if (k === "oled") return "minimal";
+    return THEMES.some((x) => x.id === k) ? k : "vice";
+  };
 
   let state = null;
   let activeView = "library";
@@ -178,18 +189,20 @@
   function applySettingsVisual() {
     const s = state.settings || {};
     const html = document.documentElement;
-    html.setAttribute("data-theme", s.theme || "vice");
+    const normTheme = normalizeThemeId(s.theme);
+    html.setAttribute("data-theme", normTheme);
     if (s.accentColor && /^#[0-9a-fA-F]{6}$/.test(s.accentColor)) {
       html.style.setProperty("--accent", s.accentColor);
       $("#accentPicker").value = s.accentColor;
       $("#accentHex").textContent = s.accentColor;
     } else {
       html.style.removeProperty("--accent");
-      const thObj = THEMES.find((x) => x.id === (s.theme || "vice")) || THEMES[0];
+      const thObj = THEMES.find((x) => x.id === normTheme) || THEMES[0];
       const defAccent = thObj.accent || "#ff4ca6";
       $("#accentPicker").value = defAccent;
       $("#accentHex").textContent = defAccent;
     }
+    if ($("#optSyncTheme")) $("#optSyncTheme").checked = s.syncThemeWithOverlay !== false;
     const blur = Number.isFinite(s.blurPx) ? s.blurPx : 18;
     html.style.setProperty("--blur", `${blur}px`);
     $("#blurSlider").value = blur;
@@ -219,7 +232,7 @@
   }
 
   function renderThemeGrid() {
-    const cur = state?.settings?.theme || "vice";
+    const cur = normalizeThemeId(state?.settings?.theme);
     $("#themeGrid").innerHTML = THEMES.map((th) => `
       <div class="theme-card ${th.id === cur ? "active" : ""}" data-theme-id="${th.id}">
         <div class="theme-swatch" style="background:${th.swatch}"></div>
@@ -609,7 +622,7 @@
         <div class="field">
           <span>In-Game Overlay Theme</span>
           <select id="fgTheme">
-            ${["vice","fluent","tactical","minimal","compact","classic"].map((th) => `<option value="${th}" ${c.theme === th ? "selected" : ""}>${th.toUpperCase()}</option>`).join("")}
+            ${["vice","fluent","tactical","minimal","compact","classic","crimson","light"].map((th) => `<option value="${th}" ${normalizeThemeId(c.theme) === th ? "selected" : ""}>${th.toUpperCase()}</option>`).join("")}
           </select>
         </div>
         <div class="field">
@@ -1012,6 +1025,7 @@
     };
     $("#opacitySlider").onchange = (e) => updateSettings({ surfaceOpacity: parseInt(e.target.value, 10) });
   }
+  if ($("#optSyncTheme")) $("#optSyncTheme").onchange = (e) => updateSettings({ syncThemeWithOverlay: e.target.checked });
   $("#optShowHero").onchange = (e) => updateSettings({ showHero: e.target.checked });
   $("#optReduceMotion").onchange = (e) => updateSettings({ reduceMotion: e.target.checked });
   $("#optAutoCheck").onchange = (e) => updateSettings({ autoCheckUpdates: e.target.checked });
@@ -1146,8 +1160,31 @@
   async function init() {
     setupNativeWindowControls();
     const sendPing = () => {
-      API("/api/ping", { method: "POST" }).then(() => {
+      API("/api/ping", { method: "POST" }).then((res) => {
         offlineWarned = false;
+        if (state?.settings && res && typeof res === "object") {
+          let dirty = false;
+          if (typeof res.syncThemeWithOverlay === "boolean" && state.settings.syncThemeWithOverlay !== res.syncThemeWithOverlay) {
+            state.settings.syncThemeWithOverlay = res.syncThemeWithOverlay;
+            dirty = true;
+          }
+          if (res.theme) {
+            const incoming = normalizeThemeId(res.theme);
+            if (normalizeThemeId(state.settings.theme) !== incoming) {
+              state.settings.theme = incoming;
+              state.settings.accentColor = "";
+              if (state.settings.defaultFgConfig) state.settings.defaultFgConfig.theme = incoming;
+              dirty = true;
+            }
+          }
+          if (dirty) {
+            applySettingsVisual();
+            renderThemeGrid();
+            if ($("#defFgTheme") && state.settings.defaultFgConfig?.theme) {
+              $("#defFgTheme").value = normalizeThemeId(state.settings.defaultFgConfig.theme);
+            }
+          }
+        }
       }).catch(() => {
         if (!offlineWarned) {
           offlineWarned = true;
