@@ -1,0 +1,124 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate MinGW-w64 (g++)
+        shell: pwsh
+        run: |
+          $mingwCandidates = @(
+            "C:\mingw64\bin",
+            "C:\msys64\mingw64\bin",
+            "C:\ProgramData\mingw64\mingw64\bin",
+            "C:\Strawberry\c\bin"
+          )
+          $mingwBin = ""
+          foreach ($dir in $mingwCandidates) {
+            if (Test-Path "$dir\g++.exe") {
+              $mingwBin = $dir
+              break
+            }
+          }
+          if (!$mingwBin) {
+            $g = Get-Command g++.exe -ErrorAction SilentlyContinue
+            if ($g) { $mingwBin = Split-Path $g.Source -Parent }
+          }
+          if (!$mingwBin) { throw "MinGW-w64 g++ not found on runner." }
+          Write-Host "Using MinGW-w64: $mingwBin"
+          "MINGW_BIN=$mingwBin" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build NoExcuse Launcher & Standalone Setup
+        shell: pwsh
+        run: |
+          .\scripts\build.ps1 -MingwBin "$env:MINGW_BIN"
+
+      - name: Package portable ZIP & SHA-256 checksums
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "dev-build" }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $setupFile = Get-ChildItem "dist\NoExcuseLauncher-Setup-*.exe" | Select-Object -First 1
+          if (!$setupFile) { throw "NoExcuseLauncher-Setup-*.exe not found in dist/" }
+
+          $stage = "dist\portable_pkg"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "dist\NoExcuseLauncher.exe","dist\noexcuse.ico","dist\install_launcher.ps1","dist\Install_NoExcuse_Launcher.bat","README.md" "$stage\" -Force
+
+          $zipName = "noexcuse-launcher-$tag-portable.zip"
+          $zipPath = "dist\$zipName"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+          $setupHash = (Get-FileHash $setupFile.FullName -Algorithm SHA256).Hash.ToLower()
+          $exeHash   = (Get-FileHash "dist\NoExcuseLauncher.exe" -Algorithm SHA256).Hash.ToLower()
+          $zipHash   = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+
+          Set-Content "dist\SHA256SUMS.txt" (
+            "$setupHash  $($setupFile.Name)`r`n" +
+            "$zipHash  $zipName`r`n" +
+            "$exeHash  NoExcuseLauncher.exe"
+          )
+
+          $notes = @"
+          # NoExcuse Launcher $tag
+
+          Unified native Windows manager for **[NoExcuse-FG](https://github.com/versodv/noexcuse-fg)** and **[NoExcuse-SR](https://github.com/versodv/noexcuse-sr)**.
+
+          > **License (Source-Available — All Rights Reserved):** Personal builds from source are allowed. Redistributing source code, modified versions, or compiled binaries is prohibited.
+
+          ## Downloads
+          - **Recommended Installer:** ``$($setupFile.Name)`` *(single-file setup, no admin required, Desktop & Start Menu shortcuts, Apps & Features uninstaller)*
+          - **Portable Archive:** ``$zipName`` *(standalone ``NoExcuseLauncher.exe`` + script installer)*
+
+          ## Highlights
+          - Automatic game discovery across Steam, Epic, GOG, Xbox/Game Pass, EA, Ubisoft, all fixed drives & custom folders
+          - One-click install, update, and clean uninstall with SHA-256 verification and automatic UAC elevation for protected folders
+          - Read-only PE export check for **NoExcuse-SR / NoExcuse-FG C ABI v1** unified `[Home]` menu compatibility
+          - Full NoExcuse-FG v1.5.7.7 (`ConfigVersion=158`) & NoExcuse-SR config editor
+          - System & Diagnostics tab: one-click Support Bundle (`.zip`), cache cleaner, global profile templates, JSON export/import, and built-in Self-Update
+          - 6 themes, custom accent/blur/opacity, per-game overrides (rename, pin, hide, custom EXE/args, custom poster & hero banner), window bounds memory, System Tray & TR/EN UI
+
+          ## SHA-256 Checksums
+          ``````text
+          $setupHash  $($setupFile.Name)
+          $zipHash  $zipName
+          $exeHash  NoExcuseLauncher.exe
+          ``````
+          "@
+          Set-Content "dist\RELEASE_NOTES.md" $notes
+
+          "SETUP_PATH=$($setupFile.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "ZIP_PATH=$zipPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          $isPre = ($tag -match '-(preview|alpha|beta|rc)')
+          "IS_PRERELEASE=$($isPre.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          gh release delete "$env:RELEASE_TAG" --yes 2>$null
+          $ErrorActionPreference = "Stop"
+          if ($env:IS_PRERELEASE -eq "true") {
+            gh release create "$env:RELEASE_TAG" "$env:SETUP_PATH" "$env:ZIP_PATH" "dist\NoExcuseLauncher.exe" "dist\SHA256SUMS.txt" --title "NoExcuse Launcher $env:RELEASE_TAG (Preview)" --notes-file "dist\RELEASE_NOTES.md" --prerelease
+          } else {
+            gh release create "$env:RELEASE_TAG" "$env:SETUP_PATH" "$env:ZIP_PATH" "dist\NoExcuseLauncher.exe" "dist\SHA256SUMS.txt" --title "NoExcuse Launcher $env:RELEASE_TAG" --notes-file "dist\RELEASE_NOTES.md" --latest
+          }
