@@ -89,9 +89,11 @@ jobs:
           - Automatic game discovery across Steam, Epic, GOG, Xbox/Game Pass, EA, Ubisoft, all fixed drives & custom folders
           - One-click install, update, and clean uninstall with SHA-256 verification and automatic UAC elevation for protected folders
           - Read-only PE export check for **NoExcuse-SR / NoExcuse-FG C ABI v1** unified `[Home]` menu compatibility
-          - Full NoExcuse-FG v1.5.7.7 (`ConfigVersion=158`) & NoExcuse-SR config editor
+          - Full NoExcuse-FG v1.5.7.8 (`ConfigVersion=158`) & NoExcuse-SR config editor
+          - Built-in anti-cheat warning guard with explicit user confirmation before installing/updating
+          - Improved game discovery & launch reliability (recursive Shipping EXE search, `%LOCALAPPDATA%` VODKA/LARP detection, detailed launch error reporting)
           - System & Diagnostics tab: one-click Support Bundle (`.zip`), cache cleaner, global profile templates, JSON export/import, and built-in Self-Update
-          - 6 themes, custom accent/blur/opacity, per-game overrides (rename, pin, hide, custom EXE/args, custom poster & hero banner), window bounds memory, System Tray & TR/EN UI
+          - 8 themes with optional bidirectional NoExcuse-FG overlay theme sync, custom accent/blur/opacity, per-game overrides (rename, pin, hide, custom EXE/args, custom poster & hero banner), window bounds memory, System Tray & TR/EN UI
 
           ## SHA-256 Checksums
           ``````text

@@ -108,30 +108,98 @@ inline std::string cleanTitleForSearch(const std::string& raw) {
 }
 
 inline std::string findBestGameExe(const std::wstring& rootDir, const std::wstring& dllDir) {
-    auto pickFromDir = [](const std::wstring& dir) -> std::wstring {
-        if (wutil::isExcludedPath(dir)) return L"";
+    auto isJunkExe = [](const std::wstring& nm, bool allowLauncher) {
+        if (nm == L"gamelaunchhelper.exe") return false;
+        if (nm.find(L"unins") != std::wstring::npos || nm.find(L"crash") != std::wstring::npos ||
+            nm.find(L"report") != std::wstring::npos || nm.find(L"setup") != std::wstring::npos ||
+            nm.find(L"helper") != std::wstring::npos || nm.find(L"redist") != std::wstring::npos ||
+            nm.find(L"dxweb") != std::wstring::npos || nm.find(L"transpiler") != std::wstring::npos ||
+            nm.find(L"unitycrash") != std::wstring::npos || nm.find(L"vcredist") != std::wstring::npos ||
+            nm.find(L"updater") != std::wstring::npos || nm.find(L"cefprocess") != std::wstring::npos ||
+            nm.find(L"easyanticheat") != std::wstring::npos || nm.find(L"beservice") != std::wstring::npos) {
+            return true;
+        }
+        if (!allowLauncher && nm.find(L"launcher") != std::wstring::npos) return true;
+        return false;
+    };
+
+    auto pickFromDir = [&](const std::wstring& dir, bool allowLauncher) -> std::wstring {
+        if (dir.empty() || wutil::isExcludedPath(dir)) return L"";
         std::error_code ec;
+        if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return L"";
+        // Prefer GUI launcher for VODKA (vodka.exe is CLI-only and exits without args)
+        std::wstring vodkaGui = dir + L"\\vodka-launcher.exe";
+        if (GetFileAttributesW(vodkaGui.c_str()) != INVALID_FILE_ATTRIBUTES) return vodkaGui;
         std::wstring best;
-        uintmax_t bestSz = 0;
+        uintmax_t bestScore = 0;
         for (const auto& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
             if (ec || !e.is_regular_file(ec)) continue;
             auto ext = wutil::toLowerW(e.path().extension().wstring());
             if (ext != L".exe") continue;
             auto nm = wutil::toLowerW(e.path().filename().wstring());
-            if (nm.find(L"unins") != std::wstring::npos || nm.find(L"crash") != std::wstring::npos ||
-                nm.find(L"report") != std::wstring::npos || nm.find(L"setup") != std::wstring::npos ||
-                nm.find(L"helper") != std::wstring::npos || nm.find(L"launcher") != std::wstring::npos ||
-                nm.find(L"redist") != std::wstring::npos || nm.find(L"dxweb") != std::wstring::npos ||
-                nm.find(L"transpiler") != std::wstring::npos || nm.find(L"unitycrash") != std::wstring::npos) {
-                continue;
-            }
+            if (isJunkExe(nm, allowLauncher)) continue;
             uintmax_t sz = e.file_size(ec);
-            if (!ec && sz > bestSz) { bestSz = sz; best = e.path().wstring(); }
+            if (ec) continue;
+            uintmax_t score = sz;
+            if (nm.find(L"shipping") != std::wstring::npos) score += (1ULL << 40);
+            if (score > bestScore) { bestScore = score; best = e.path().wstring(); }
         }
         return best;
     };
-    std::wstring exe = pickFromDir(dllDir);
-    if (exe.empty() && dllDir != rootDir) exe = pickFromDir(rootDir);
+
+    // Check rootDir first for special GUI frontends like vodka-launcher.exe
+    std::wstring searchRoot = rootDir;
+    if (wutil::toLowerW(fs::path(rootDir).filename().wstring()) == L"fsr") {
+        std::wstring parent = fs::path(rootDir).parent_path().wstring();
+        if (!parent.empty() && parent != rootDir) searchRoot = parent;
+    }
+    if (!searchRoot.empty() && !wutil::isExcludedPath(searchRoot)) {
+        std::wstring vodkaGui = searchRoot + L"\\vodka-launcher.exe";
+        if (GetFileAttributesW(vodkaGui.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return wutil::wideToUtf8(vodkaGui);
+        }
+    }
+
+    std::wstring exe = pickFromDir(dllDir, false);
+    if (exe.empty() && dllDir != searchRoot) exe = pickFromDir(searchRoot, false);
+
+    // Recursive BFS fallback under searchRoot (catches UE Binaries\Win64\*-Win64-Shipping.exe, bin\x64, etc.)
+    if (exe.empty() && !searchRoot.empty() && !wutil::isExcludedPath(searchRoot)) {
+        struct Node { std::wstring path; int depth; };
+        std::vector<Node> q = { { searchRoot, 0 } };
+        size_t head = 0;
+        std::wstring best;
+        uintmax_t bestScore = 0;
+        std::error_code ec;
+        while (head < q.size() && head < 1200) {
+            Node cur = q[head++];
+            if (wutil::isExcludedPath(cur.path)) continue;
+            for (const auto& e : fs::directory_iterator(cur.path, fs::directory_options::skip_permission_denied, ec)) {
+                if (ec) { ec.clear(); continue; }
+                if (e.is_symlink(ec)) { ec.clear(); continue; }
+                if (e.is_directory(ec)) {
+                    if (cur.depth < 4 && !isNoisySubdir(e.path().filename().wstring())) {
+                        q.push_back({ e.path().wstring(), cur.depth + 1 });
+                    }
+                } else if (e.is_regular_file(ec)) {
+                    auto ext = wutil::toLowerW(e.path().extension().wstring());
+                    if (ext != L".exe") continue;
+                    auto nm = wutil::toLowerW(e.path().filename().wstring());
+                    if (isJunkExe(nm, false)) continue;
+                    uintmax_t sz = e.file_size(ec);
+                    if (ec) continue;
+                    uintmax_t score = sz;
+                    if (nm.find(L"shipping") != std::wstring::npos) score += (1ULL << 40);
+                    if (score > bestScore) { bestScore = score; best = e.path().wstring(); }
+                }
+            }
+        }
+        exe = best;
+    }
+
+    // Last-resort fallback: allow *launcher*.exe in root/dllDir if no direct game EXE exists
+    if (exe.empty()) exe = pickFromDir(searchRoot, true);
+    if (exe.empty() && dllDir != searchRoot) exe = pickFromDir(dllDir, true);
     return wutil::wideToUtf8(exe);
 }
 
@@ -654,6 +722,12 @@ inline std::vector<GameEntry> scanAllGames(const std::vector<std::string>& custo
     if (GetEnvironmentVariableW(L"USERPROFILE", upBuf, MAX_PATH) > 0) {
         scanRoots.push_back({ std::wstring(upBuf) + L"\\Epic Games", "Epic" });
     }
+    // 3b. Known standalone compatibility-layer / runtime installs in %LOCALAPPDATA% (e.g. VODKA\fsr)
+    std::wstring localApp = wutil::getLocalAppData();
+    if (!localApp.empty()) {
+        tryAddGame("VODKA", "Local", localApp + L"\\VODKA", "", true);
+        tryAddGame("LARP",  "Local", localApp + L"\\LARP",  "", true);
+    }
 
     wchar_t sysWinDir[MAX_PATH] = {};
     wchar_t sysDriveLetter = L'C';
@@ -677,6 +751,8 @@ inline std::vector<GameEntry> scanAllGames(const std::vector<std::string>& custo
         // Non-system fixed drives: inspect immediate top-level folders ONLY (isExcludedPath enforces exclusions)
         if ((wchar_t)towupper(root[0]) != sysDriveLetter) {
             scanRoots.push_back({ root, "Local" });
+        } else {
+            tryAddGame("VODKA", "Local", root + L"VODKA", "", true);
         }
     }
 

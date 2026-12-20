@@ -1183,25 +1183,42 @@ static void handleClient(SOCKET sock) {
                 saveSettingsLocked();
             }
         }
-        if (found) {
-            std::wstring argsW = wutil::utf8ToWide(launchArgs);
-            if (!customExe.empty() && !wutil::isExcludedPathUtf8(customExe)) {
-                std::wstring exe = wutil::utf8ToWide(customExe);
-                std::wstring wd  = fs::path(exe).parent_path().wstring();
-                ShellExecuteW(nullptr, L"open", exe.c_str(), argsW.empty() ? nullptr : argsW.c_str(), wd.c_str(), SW_SHOWNORMAL);
-                appLog("Launched custom EXE for " + g.name + ": " + customExe);
-            } else if (g.source == "Steam" && !g.steamAppId.empty() && argsW.empty()) {
-                std::wstring uri = L"steam://rungameid/" + wutil::utf8ToWide(g.steamAppId);
-                ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-                appLog("Launched via Steam URI: " + g.name);
-            } else if (!g.exePath.empty()) {
-                std::wstring exe = wutil::utf8ToWide(g.exePath);
-                std::wstring wd  = fs::path(exe).parent_path().wstring();
-                ShellExecuteW(nullptr, L"open", exe.c_str(), argsW.empty() ? nullptr : argsW.c_str(), wd.c_str(), SW_SHOWNORMAL);
-                appLog("Launched EXE for " + g.name + ": " + g.exePath);
-            }
+        if (!found) {
+            jmini::Value e = jmini::Value::makeObj(); e["error"] = jmini::Value::makeStr("Game not found");
+            sendJson(sock, 404, e); closesocket(sock); return;
         }
-        jmini::Value ok = jmini::Value::makeObj(); ok["ok"] = jmini::Value::makeBool(found);
+        std::wstring argsW = wutil::utf8ToWide(launchArgs);
+        HINSTANCE shRes = nullptr;
+        std::string launchedDesc;
+        if (!customExe.empty() && !wutil::isExcludedPathUtf8(customExe)) {
+            std::wstring exe = wutil::utf8ToWide(customExe);
+            std::wstring wd  = fs::path(exe).parent_path().wstring();
+            shRes = ShellExecuteW(nullptr, L"open", exe.c_str(), argsW.empty() ? nullptr : argsW.c_str(), wd.c_str(), SW_SHOWNORMAL);
+            launchedDesc = "custom EXE (" + customExe + ")";
+        } else if (g.source == "Steam" && !g.steamAppId.empty() && argsW.empty()) {
+            std::wstring uri = L"steam://rungameid/" + wutil::utf8ToWide(g.steamAppId);
+            shRes = ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            launchedDesc = "Steam URI (appid=" + g.steamAppId + ")";
+        } else if (!g.exePath.empty()) {
+            std::wstring exe = wutil::utf8ToWide(g.exePath);
+            std::wstring wd  = fs::path(exe).parent_path().wstring();
+            shRes = ShellExecuteW(nullptr, L"open", exe.c_str(), argsW.empty() ? nullptr : argsW.c_str(), wd.c_str(), SW_SHOWNORMAL);
+            launchedDesc = "EXE (" + g.exePath + ")";
+        } else {
+            appLog("[WARN] Launch skipped (no EXE found) for " + g.name + " | root=" + g.rootDir);
+            jmini::Value e = jmini::Value::makeObj();
+            e["error"] = jmini::Value::makeStr("No executable found for " + g.name + ". Set a Custom EXE in game settings.");
+            sendJson(sock, 400, e); closesocket(sock); return;
+        }
+        INT_PTR rc = (INT_PTR)shRes;
+        if (rc <= 32) {
+            appLog("[ERROR] Launch failed (ShellExecute=" + std::to_string((int)rc) + ") for " + g.name + " via " + launchedDesc);
+            jmini::Value e = jmini::Value::makeObj();
+            e["error"] = jmini::Value::makeStr("Failed to launch " + g.name + " (Windows error " + std::to_string((int)rc) + ").");
+            sendJson(sock, 500, e); closesocket(sock); return;
+        }
+        appLog("Launched " + g.name + " via " + launchedDesc);
+        jmini::Value ok = jmini::Value::makeObj(); ok["ok"] = jmini::Value::makeBool(true);
         sendJson(sock, 200, ok);
         closesocket(sock); return;
     }
