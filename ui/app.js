@@ -70,7 +70,15 @@
       btnPickExe: "EXE Seç", btnApplyDefaultGame: "Varsayılan Şablonu Uygula",
       diagDone: "Tanı paketi oluşturuldu!",
       optSyncTheme: "Overlay Temasını Senkronize Et",
-      optSyncThemeHint: "Açıkken Launcher ve oyun içi NoExcuse-FG overlay teması birlikte değişir. Kapatarak ikisini ayrı temalarda kullanabilirsiniz."
+      optSyncThemeHint: "Açıkken Launcher ve oyun içi NoExcuse-FG overlay teması birlikte değişir. Kapatarak ikisini ayrı temalarda kullanabilirsiniz.",
+      acBadge: "⚠ AC",
+      acAlertTitle: "⚠ Anti-Cheat İzi Tespit Edildi",
+      acAlertDesc: "Bu oyunun klasöründe anti-cheat dosyaları bulundu. Çevrimiçi modda DLL proxy kullanmak hesap yasaklanmasına yol açabilir.",
+      acModalTitle: "⚠ Anti-Cheat Uyarısı",
+      acModalDesc: "Bu oyun klasöründe aşağıdaki anti-cheat izleri tespit edildi. Çevrimiçi/çok oyunculu oyunlarda kurulum hesabınızın yasaklanmasına neden olabilir. Yalnızca çevrimdışı/tek oyunculu kullanacağınızdan eminseniz devam edin.",
+      acModalAck: "Riski anlıyorum; bu oyunu yalnızca çevrimdışı/tek oyunculu modda kullanacağım ve kurulum sorumluluğunu kabul ediyorum.",
+      acCancel: "İptal",
+      acProceed: "Riski Kabul Et ve Kur"
     },
     en: {
       navLibrary: "Library", navUpdates: "Updates", navCustomize: "Customize", navFolders: "Folders", navSystem: "System",
@@ -117,7 +125,15 @@
       btnPickExe: "Pick EXE", btnApplyDefaultGame: "Apply Default Template",
       diagDone: "Diagnostic bundle created!",
       optSyncTheme: "Sync Theme with In-Game Overlay",
-      optSyncThemeHint: "When enabled, changing the theme in either the Launcher or the NoExcuse-FG overlay updates both. Turn off to use different themes."
+      optSyncThemeHint: "When enabled, changing the theme in either the Launcher or the NoExcuse-FG overlay updates both. Turn off to use different themes.",
+      acBadge: "⚠ AC",
+      acAlertTitle: "⚠ Anti-Cheat Artifacts Detected",
+      acAlertDesc: "Anti-cheat files were found in this game folder. Using DLL proxies online can trigger an account ban.",
+      acModalTitle: "⚠ Anti-Cheat Warning",
+      acModalDesc: "The following anti-cheat artifacts were detected in this game folder. Installing into online/multiplayer games can result in a permanent account ban. Proceed only if you intend to play strictly offline/single-player.",
+      acModalAck: "I understand the ban risk; I will only use this in offline/single-player mode and accept responsibility for installing.",
+      acCancel: "Cancel",
+      acProceed: "Accept Risk & Install"
     }
   };
 
@@ -350,6 +366,7 @@
               <span class="mini-tag">${escapeHtml(g.source)}</span>
             </div>
             <div style="display:flex;gap:4px">
+              ${g.antiCheatDetected ? `<span class="mini-tag ac" title="${escapeHtml((g.antiCheatVendors || []).join(", "))}">${t("acBadge")}</span>` : ""}
               ${(g.fgUpdateAvail || g.srUpdateAvail) ? `<span class="mini-tag upd">↑ UPD</span>` : ""}
               ${g.fgInstalled ? `<span class="mini-tag fg">FG</span>` : ""}
               ${g.srInstalled ? `<span class="mini-tag sr">SR</span>` : ""}
@@ -474,6 +491,41 @@
     renderDrawer();
   }
 
+  function closeAntiCheatModal() {
+    $("#acModalBackdrop")?.classList.add("hidden");
+    $("#acModal")?.classList.add("hidden");
+    if ($("#acAckCheckbox")) $("#acAckCheckbox").checked = false;
+    if ($("#btnAcConfirm")) {
+      $("#btnAcConfirm").disabled = true;
+      $("#btnAcConfirm").onclick = null;
+    }
+  }
+
+  function openAntiCheatModal(g, onConfirm) {
+    $("#acModalTitle").textContent = t("acModalTitle");
+    $("#acModalDesc").textContent = t("acModalDesc");
+    $("#acModalVendors").textContent = (g.antiCheatVendors || []).join(", ");
+    $("#acModalMatches").textContent = (g.antiCheatMatches || []).join("\n");
+    $("#acModalAckText").textContent = t("acModalAck");
+    $("#btnAcCancel").textContent = t("acCancel");
+    $("#btnAcConfirm").textContent = t("acProceed");
+    const chk = $("#acAckCheckbox");
+    const btnOk = $("#btnAcConfirm");
+    chk.checked = false;
+    btnOk.disabled = true;
+    chk.onchange = () => { btnOk.disabled = !chk.checked; };
+    btnOk.onclick = () => {
+      if (!chk.checked) return;
+      closeAntiCheatModal();
+      if (onConfirm) onConfirm();
+    };
+    $("#btnAcCancel").onclick = closeAntiCheatModal;
+    $("#btnAcClose").onclick = closeAntiCheatModal;
+    $("#acModalBackdrop").onclick = closeAntiCheatModal;
+    $("#acModalBackdrop").classList.remove("hidden");
+    $("#acModal").classList.remove("hidden");
+  }
+
   function closeDrawer() {
     $("#drawerBackdrop").classList.add("hidden");
     $("#gameDrawer").classList.add("hidden");
@@ -505,6 +557,13 @@
       if (g.hasMonoBackup) backupTags.push("Mono .old");
       body.innerHTML = `
         ${abiInfo ? `<div class="install-box" style="padding:10px 12px"><span class="badge ${abiInfo.cls}" style="white-space:normal;text-align:left">${abiInfo.txt}</span></div>` : ""}
+        ${g.antiCheatDetected ? `
+          <div class="ac-alert">
+            <div class="ac-alert-title">${t("acAlertTitle")}: ${escapeHtml((g.antiCheatVendors || []).join(", "))}</div>
+            <div>${t("acAlertDesc")}</div>
+            <pre class="log-pre ac-matches-pre">${escapeHtml((g.antiCheatMatches || []).join("\n"))}</pre>
+          </div>
+        ` : ""}
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <span class="badge">${escapeHtml(g.fgProxyDll ? ("Zero-Touch: " + g.fgProxyDll) : ("Layout: " + g.layout))}</span>
           ${backupTags.length > 0 ? `<span class="badge ok">Backup: ${escapeHtml(backupTags.join(", "))}</span>` : ""}
@@ -548,14 +607,21 @@
           showToast(t("selectComponentWarn"));
           return;
         }
-        try {
-          const job = await API("/api/install", {
-            method: "POST",
-            body: JSON.stringify({ gameId: g.id, installFg, installSr })
-          });
-          trackJob(job.id);
-        } catch (err) {
-          showToast(err?.message || "Error");
+        const runInstall = async (ackRisk) => {
+          try {
+            const job = await API("/api/install", {
+              method: "POST",
+              body: JSON.stringify({ gameId: g.id, installFg, installSr, acknowledgeAntiCheatRisk: !!ackRisk })
+            });
+            trackJob(job.id);
+          } catch (err) {
+            showToast(err?.message || "Error");
+          }
+        };
+        if (g.antiCheatDetected) {
+          openAntiCheatModal(g, () => runInstall(true));
+        } else {
+          runInstall(false);
         }
       };
       $("#btnDrwCover").onclick = async () => {
@@ -1081,7 +1147,8 @@
       $("#searchInput")?.focus();
       $("#searchInput")?.select();
     } else if (e.key === "Escape") {
-      if (!$("#gameDrawer").classList.contains("hidden")) closeDrawer();
+      if ($("#acModal") && !$("#acModal").classList.contains("hidden")) closeAntiCheatModal();
+      else if (!$("#gameDrawer").classList.contains("hidden")) closeDrawer();
       else if ($("#searchInput").value) { $("#searchInput").value = ""; searchQuery = ""; renderLibrary(); }
     } else if (e.key === "F5") {
       e.preventDefault();

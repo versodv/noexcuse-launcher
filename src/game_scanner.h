@@ -44,6 +44,10 @@ struct GameEntry {
     // Live config snapshot
     jmini::Value fgConfig = jmini::Value::makeObj();
     jmini::Value srConfig = jmini::Value::makeObj();
+    // Pre-install Anti-Cheat Guard detection (best-effort filename heuristic)
+    bool antiCheatDetected = false;
+    std::vector<std::string> antiCheatVendors;
+    std::vector<std::string> antiCheatMatches;
 };
 
 inline bool isNoisySubdir(const std::wstring& leaf) {
@@ -187,6 +191,125 @@ inline void loadGameConfigs(GameEntry& g) {
     g.srConfig["sharpness"] = jmini::Value::makeStr(wutil::readIniValue(srIni, "NoExcuseSR", "Sharpness", "Auto"));
 }
 
+inline void scanAntiCheatArtifacts(GameEntry& g) {
+    g.antiCheatDetected = false;
+    g.antiCheatVendors.clear();
+    g.antiCheatMatches.clear();
+
+    auto startsWith = [](const std::wstring& s, const std::wstring& p) {
+        return s.size() >= p.size() && s.compare(0, p.size(), p) == 0;
+    };
+    auto endsWith = [](const std::wstring& s, const std::wstring& suf) {
+        return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
+    };
+
+    std::unordered_set<std::string> vendorSeen;
+    std::unordered_set<std::string> matchSeen;
+    std::wstring rootW = wutil::utf8ToWide(g.rootDir);
+    std::wstring rootNorm = wutil::toLowerW(wutil::utf8ToWide(wutil::normalizeSlashes(g.rootDir)));
+
+    auto addMatch = [&](const std::string& vendor, const std::wstring& fullPath) {
+        if (vendorSeen.insert(vendor).second) {
+            g.antiCheatVendors.push_back(vendor);
+        }
+        if (g.antiCheatMatches.size() >= 10) return;
+        std::string relUtf8;
+        std::error_code ec;
+        if (!rootW.empty()) {
+            fs::path rel = fs::relative(fs::path(fullPath), fs::path(rootW), ec);
+            if (!ec && !rel.empty()) {
+                std::string rs = rel.u8string();
+                if (rs.rfind("..", 0) != 0) relUtf8 = wutil::normalizeSlashes(rs);
+            }
+        }
+        if (relUtf8.empty()) {
+            relUtf8 = wutil::normalizeSlashes(wutil::wideToUtf8(fullPath));
+        }
+        std::string key = wutil::toLower(relUtf8);
+        if (matchSeen.insert(key).second) {
+            g.antiCheatMatches.push_back(std::move(relUtf8));
+        }
+    };
+
+    auto scanBfs = [&](const std::wstring& baseDir, int maxDepth) {
+        if (baseDir.empty() || wutil::isExcludedPath(baseDir)) return;
+        std::error_code ec;
+        if (!fs::exists(baseDir, ec) || !fs::is_directory(baseDir, ec)) return;
+
+        struct Node { std::wstring path; int depth; };
+        std::vector<Node> queue = { { baseDir, 0 } };
+        std::unordered_set<std::wstring> visited;
+        visited.insert(wutil::toLowerW(wutil::utf8ToWide(wutil::normalizeSlashes(wutil::wideToUtf8(baseDir)))));
+        size_t head = 0;
+
+        while (head < queue.size() && head < 2500) {
+            Node cur = queue[head++];
+            if (wutil::isExcludedPath(cur.path)) continue;
+            for (const auto& e : fs::directory_iterator(cur.path, fs::directory_options::skip_permission_denied, ec)) {
+                if (ec) { ec.clear(); continue; }
+                std::wstring nm = wutil::toLowerW(e.path().filename().wstring());
+                std::wstring full = e.path().wstring();
+                if (e.is_symlink(ec)) { ec.clear(); continue; }
+
+                if (e.is_directory(ec)) {
+                    if (nm == L"easyanticheat" || nm == L"easyanticheat_eos") {
+                        addMatch("Easy Anti-Cheat", full);
+                    } else if (nm == L"battleye") {
+                        addMatch("BattlEye", full);
+                    } else if (nm == L"gameguard") {
+                        addMatch("GameGuard", full);
+                    }
+                    if (cur.depth < maxDepth && !isNoisySubdir(nm)) {
+                        std::wstring k = wutil::toLowerW(wutil::utf8ToWide(wutil::normalizeSlashes(wutil::wideToUtf8(full))));
+                        if (visited.insert(k).second) {
+                            queue.push_back({ full, cur.depth + 1 });
+                        }
+                    }
+                } else if (e.is_regular_file(ec)) {
+                    if (nm == L"start_protected_game.exe" ||
+                        (startsWith(nm, L"easyanticheat") && (endsWith(nm, L".exe") || endsWith(nm, L".dll") || endsWith(nm, L".sys")))) {
+                        addMatch("Easy Anti-Cheat", full);
+                    } else if ((startsWith(nm, L"beservice") && endsWith(nm, L".exe")) ||
+                               (startsWith(nm, L"beclient") && endsWith(nm, L".dll")) ||
+                               nm == L"bedaisy.sys") {
+                        addMatch("BattlEye", full);
+                    } else if (startsWith(nm, L"vgk") || nm == L"vgc.exe" || nm == L"vgtray.exe") {
+                        addMatch("Riot Vanguard", full);
+                    } else if (startsWith(nm, L"eaanticheat") && (endsWith(nm, L".exe") || endsWith(nm, L".dll"))) {
+                        addMatch("EA Anticheat", full);
+                    } else if (nm == L"randgrid.sys" || startsWith(nm, L"atvi-randgrid")) {
+                        addMatch("RICOCHET", full);
+                    } else if (startsWith(nm, L"gamemon") && endsWith(nm, L".des")) {
+                        addMatch("GameGuard", full);
+                    } else if (nm == L"x3.xem") {
+                        addMatch("XIGNCODE3", full);
+                    } else if (startsWith(nm, L"denuvo-anti-cheat")) {
+                        addMatch("Denuvo Anti-Cheat", full);
+                    } else if (nm == L"ace-base.sys" ||
+                               (startsWith(nm, L"sguard") && (endsWith(nm, L".exe") || endsWith(nm, L".dll") || endsWith(nm, L".sys")))) {
+                        addMatch("ACE", full);
+                    }
+                }
+            }
+        }
+    };
+
+    if (!rootW.empty()) scanBfs(rootW, 4);
+    if (!g.dllDir.empty()) {
+        std::wstring dllNorm = wutil::toLowerW(wutil::utf8ToWide(wutil::normalizeSlashes(g.dllDir)));
+        bool insideRoot = (!rootNorm.empty() &&
+                           (dllNorm == rootNorm ||
+                            (dllNorm.size() > rootNorm.size() &&
+                             dllNorm.compare(0, rootNorm.size(), rootNorm) == 0 &&
+                             dllNorm[rootNorm.size()] == L'/')));
+        if (!insideRoot) {
+            scanBfs(wutil::utf8ToWide(g.dllDir), 1);
+        }
+    }
+
+    g.antiCheatDetected = !g.antiCheatMatches.empty();
+}
+
 inline void inspectFfxInDir(GameEntry& g, const std::wstring& dllDir) {
     g.dllDir = wutil::wideToUtf8(dllDir);
     std::wstring pFg     = dllDir + L"\\amd_fidelityfx_framegeneration_dx12.dll";
@@ -317,6 +440,7 @@ inline void inspectFfxInDir(GameEntry& g, const std::wstring& dllDir) {
     }
 
     g.exePath = findBestGameExe(wutil::utf8ToWide(g.rootDir), dllDir);
+    scanAntiCheatArtifacts(g);
     loadGameConfigs(g);
 }
 

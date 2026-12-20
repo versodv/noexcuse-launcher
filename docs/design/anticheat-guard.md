@@ -1,7 +1,7 @@
 # Design Proposal: Pre-Install Anti-Cheat Guard
 
 > [!IMPORTANT]
-> **Status:** Proposal only — **not yet implemented**. No source files (`src/`, `ui/`) have been modified. Requires maintainer decision on enforcement policy (Section 3) before implementation.
+> **Status:** **Implemented (Option B — Mandatory Warning Modal + Backend Enforcement).** Selected by maintainer: when anti-cheat artifacts are detected, the launcher displays a warning badge, drawer alert, and mandatory confirmation modal before installation, backed by HTTP `403` enforcement in `POST /api/install` and skipping in `POST /api/update-all` unless explicitly confirmed.
 
 ## 1. Overview & Threat Model
 
@@ -45,12 +45,12 @@ Add three fields to `scanner::GameEntry` in `src/game_scanner.h` and expose them
 
 Enforcement **must live in the backend** (`POST /api/install` and `POST /api/update-all`), not solely in the UI, so scripts or stale UI states cannot bypass it.
 
-### Decision Required (Choose One)
+### Selected Policy: Option B (Mandatory Warning Modal + Backend Enforcement)
 
 | Option | Behavior | Pros / Cons |
 | :--- | :--- | :--- |
-| **Option A — Hard Block by Default *(Recommended)*** | Disable `#btnDoInstall` in UI and return HTTP `403` from `POST /api/install` when `antiCheatDetected == true`, unless an explicit per-game `"Allow offline/single-player override"` toggle is enabled by the user (e.g., for games like *Elden Ring* where EAC can be disabled offline). `POST /api/update-all` always skips flagged games unless previously overridden. | Strongest accidental-ban protection; still supports legitimate offline single-player workflows. |
-| **Option B — Mandatory Confirmation Modal** | Keep `#btnDoInstall` clickable, display a prominent red warning modal listing exact matched paths, and require a checkbox + confirmation before calling `POST /api/install` with `acknowledgeAntiCheatRisk: true`. Backend rejects requests missing that flag with HTTP `403`. | Slightly less friction for power users, higher risk of click-through mistakes. |
+| **Option A — Hard Block by Default** | Disable `#btnDoInstall` in UI and return HTTP `403` from `POST /api/install` when `antiCheatDetected == true`, unless an explicit per-game `"Allow offline/single-player override"` toggle is enabled by the user (e.g., for games like *Elden Ring* where EAC can be disabled offline). `POST /api/update-all` always skips flagged games unless previously overridden. | Strongest accidental-ban protection; still supports legitimate offline single-player workflows. |
+| **Option B — Mandatory Confirmation Modal *(Implemented)*** | Keep `#btnDoInstall` clickable, display a prominent red warning modal listing exact matched paths, and require a checkbox + confirmation before calling `POST /api/install` with `acknowledgeAntiCheatRisk: true`. Backend rejects requests missing that flag with HTTP `403` (`ANTI_CHEAT_CONFIRM_REQUIRED`), and `POST /api/update-all` skips flagged games unless confirmed. | Matches maintainer decision; warns clearly while keeping final confirmation with the user. |
 
 ### Audit Logging
 Log every detection and any user override/acknowledgement to `launcher.log` via `appLog()` (game name, matched vendors/paths, timestamp, and action taken).

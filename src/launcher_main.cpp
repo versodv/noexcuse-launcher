@@ -395,6 +395,13 @@ static jmini::Value gameToJson(const scanner::GameEntry& g, const std::string& l
     o["srUpdateAvail"]  = jmini::Value::makeBool(srUpd);
     o["fgConfig"]       = g.fgConfig;
     o["srConfig"]       = g.srConfig;
+    o["antiCheatDetected"] = jmini::Value::makeBool(g.antiCheatDetected);
+    jmini::Value acV = jmini::Value::makeArr();
+    for (const auto& v : g.antiCheatVendors) acV.push(jmini::Value::makeStr(v));
+    o["antiCheatVendors"] = std::move(acV);
+    jmini::Value acM = jmini::Value::makeArr();
+    for (const auto& m : g.antiCheatMatches) acM.push(jmini::Value::makeStr(m));
+    o["antiCheatMatches"] = std::move(acM);
     jmini::Value ovOut = jmini::Value::makeObj();
     if (auto* ovs = g_app.settings.get("gameOverrides"); ovs && ovs->isObj()) {
         if (auto* go = ovs->get(g.id); go && go->isObj()) ovOut = *go;
@@ -842,6 +849,7 @@ static void handleClient(SOCKET sock) {
         std::string gid = reqJ.getStr("gameId");
         bool wantFg = reqJ.getBool("installFg", false);
         bool wantSr = reqJ.getBool("installSr", false);
+        bool ackAc  = reqJ.getBool("acknowledgeAntiCheatRisk", false);
         if (!wantFg && !wantSr) {
             jmini::Value e = jmini::Value::makeObj(); e["error"] = jmini::Value::makeStr("Select at least one component (FG or SR).");
             sendJson(sock, 400, e); closesocket(sock); return;
@@ -849,21 +857,52 @@ static void handleClient(SOCKET sock) {
         scanner::GameEntry g;
         bool found = false;
         bool busy = false;
+        bool needsAcConfirm = false;
         {
             std::lock_guard<std::mutex> lk(g_app.mtx);
             for (const auto& x : g_app.games) if (x.id == gid) { g = x; found = true; break; }
             if (found) {
-                if (g_app.activeGameOps.count(gid)) busy = true;
-                else g_app.activeGameOps.insert(gid);
+                if (g.antiCheatDetected && !ackAc) {
+                    needsAcConfirm = true;
+                } else if (g_app.activeGameOps.count(gid)) {
+                    busy = true;
+                } else {
+                    g_app.activeGameOps.insert(gid);
+                }
             }
         }
         if (!found) {
             jmini::Value e = jmini::Value::makeObj(); e["error"] = jmini::Value::makeStr("Game not found");
             sendJson(sock, 404, e); closesocket(sock); return;
         }
+        auto joinVendors = [](const std::vector<std::string>& vs) {
+            std::string s;
+            for (size_t i = 0; i < vs.size(); ++i) {
+                if (i) s += ", ";
+                s += vs[i];
+            }
+            return s;
+        };
+        if (needsAcConfirm) {
+            std::string vstr = joinVendors(g.antiCheatVendors);
+            appLog("[ANTI-CHEAT] Blocked unconfirmed install for " + g.name + " (vendors=" + vstr + ")");
+            jmini::Value e = jmini::Value::makeObj();
+            e["error"] = jmini::Value::makeStr("Anti-Cheat detected — explicit user confirmation is required before installing.");
+            e["code"]  = jmini::Value::makeStr("ANTI_CHEAT_CONFIRM_REQUIRED");
+            jmini::Value acV = jmini::Value::makeArr();
+            for (const auto& v : g.antiCheatVendors) acV.push(jmini::Value::makeStr(v));
+            e["antiCheatVendors"] = std::move(acV);
+            jmini::Value acM = jmini::Value::makeArr();
+            for (const auto& m : g.antiCheatMatches) acM.push(jmini::Value::makeStr(m));
+            e["antiCheatMatches"] = std::move(acM);
+            sendJson(sock, 403, e); closesocket(sock); return;
+        }
         if (busy) {
             jmini::Value e = jmini::Value::makeObj(); e["error"] = jmini::Value::makeStr("Another operation is already running for this game.");
             sendJson(sock, 409, e); closesocket(sock); return;
+        }
+        if (g.antiCheatDetected && ackAc) {
+            appLog("[ANTI-CHEAT] User confirmed risk and proceeded with install for " + g.name + " (vendors=" + joinVendors(g.antiCheatVendors) + ")");
         }
         std::string title = "Install: " + g.name;
         if (wantFg && wantSr) title += " (FG + SR)";
@@ -964,12 +1003,15 @@ static void handleClient(SOCKET sock) {
     }
 
     if (method == "POST" && path == "/api/update-all") {
+        jmini::Value reqJ;
+        if (!body.empty()) jmini::parse(body, reqJ);
+        bool ackAc = reqJ.getBool("acknowledgeAntiCheatRisk", false);
         if (g_app.updateAllBusy.exchange(true)) {
             jmini::Value e = jmini::Value::makeObj(); e["error"] = jmini::Value::makeStr("Update All is already running.");
             sendJson(sock, 409, e); closesocket(sock); return;
         }
         auto job = createJob("Update All Installed Games");
-        std::thread([job]() {
+        std::thread([job, ackAc]() {
             ScopeGuard busyGuard([]() { g_app.updateAllBusy.store(false); });
             std::string lFg, lSr;
             std::vector<scanner::GameEntry> snap;
@@ -995,6 +1037,11 @@ static void handleClient(SOCKET sock) {
             for (size_t i = 0; i < todo.size(); ++i) {
                 auto& g = todo[i].first;
                 int mask = todo[i].second;
+                if (g.antiCheatDetected && !ackAc) {
+                    job->log("[SKIP] " + g.name + " — Anti-Cheat detected; open game drawer to confirm risk and update individually.");
+                    appLog("[ANTI-CHEAT] Skipped " + g.name + " in Update All (confirmation required)");
+                    continue;
+                }
                 bool locked = false;
                 {
                     std::lock_guard<std::mutex> lk(g_app.mtx);

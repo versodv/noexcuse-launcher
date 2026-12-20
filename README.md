@@ -76,6 +76,7 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 
 - **What SHA-256 verification guarantees:** When downloading packages or launcher updates, `src/updater.h` fetches `SHA256SUMS.txt` from the GitHub release and verifies the file using Windows CNG SHA-256. This detects corrupted or truncated downloads and rejects mismatched files.
 - **What it does NOT guarantee:** Because `SHA256SUMS.txt` is hosted in the same GitHub release and binaries are not Authenticode-signed, SHA-256 verification does **not** protect against a compromised GitHub account, CI pipeline, or release where both files were modified together. Additionally, if a release omits `SHA256SUMS.txt` or it cannot be fetched, the launcher logs `[INFO]` and proceeds rather than failing closed.
+- **Anti-Cheat Warning Guard (best-effort):** During scanning, the launcher checks game folders for common anti-cheat filenames (`EasyAntiCheat`, `BattlEye`, `Riot Vanguard`, `EA Anticheat`, `RICOCHET`, `GameGuard`, etc.). Flagged games show a warning badge and require explicit checkbox confirmation in a modal (enforced with HTTP `403` in `POST /api/install` and skipped in `Update All` unless confirmed; see [docs/design/anticheat-guard.md](docs/design/anticheat-guard.md)). This heuristic cannot detect server-side or external-only anti-cheat.
 - **Planned:** Cryptographically signed releases / signed manifest verification and fail-closed checksum enforcement (**Planned**).
 
 ---

@@ -344,6 +344,7 @@ body.native-host .topbar {
 }
 .btn:hover { transform: translateY(-1px); }
 .btn:active { transform: translateY(0); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .btn-sm { padding: 6px 12px; font-size: 12px; border-radius: 9px; }
 .btn-accent {
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent-2) 65%, var(--accent)));
@@ -472,6 +473,7 @@ body.native-host .topbar {
 .mini-tag.upd { background: var(--warn); color: #161004; border-color: transparent; }
 .mini-tag.fg  { background: color-mix(in srgb, var(--accent) 88%, #000); }
 .mini-tag.sr  { background: color-mix(in srgb, var(--accent-2) 86%, #000); color: #051621; }
+.mini-tag.ac  { background: var(--danger); color: #fff; border-color: transparent; }
 
 .card-footer {
   padding: 10px 12px; display: flex; flex-direction: column; gap: 4px;
@@ -603,6 +605,43 @@ body.native-host .drawer { top: 44px; }
 .install-box input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); }
 .install-box strong { display: block; font-size: 13.5px; }
 .install-box small { color: var(--text-muted); font-size: 11.5px; }
+
+/* ---- Anti-Cheat Alert & Modal (Option B) ---- */
+.ac-alert {
+  padding: 12px 14px; border-radius: 13px;
+  background: rgba(255, 92, 122, 0.14);
+  border: 1px solid rgba(255, 92, 122, 0.52);
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 12px; line-height: 1.45;
+}
+.ac-alert-title { color: var(--danger); font-weight: 800; font-size: 12.5px; }
+.ac-matches-pre { max-height: 110px; margin: 0; font-size: 10.5px; }
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 80;
+  background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(5px);
+}
+.modal {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 480px; max-width: calc(100vw - 32px); z-index: 85;
+  border-radius: 20px; padding: 18px 20px;
+  background: var(--surface-strong);
+  border: 1px solid rgba(255, 92, 122, 0.45);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.modal-head h3 { font-size: 17px; font-weight: 800; color: var(--danger); margin: 0; }
+.modal-body { display: flex; flex-direction: column; gap: 12px; }
+.ac-modal-desc { font-size: 13px; line-height: 1.5; color: var(--text); margin: 0; }
+.ac-matches-box { display: flex; flex-direction: column; gap: 6px; }
+.ac-matches-vendors { font-size: 12px; font-weight: 700; color: var(--danger); }
+.ac-ack-row {
+  display: flex; align-items: flex-start; gap: 10px; cursor: pointer;
+  padding: 10px 12px; border-radius: 11px;
+  background: rgba(255, 92, 122, 0.10); border: 1px solid rgba(255, 92, 122, 0.35);
+  font-size: 12.5px; line-height: 1.4;
+}
+.ac-ack-row input[type="checkbox"] { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--danger); flex-shrink: 0; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 
 .log-pre {
   background: rgba(0,0,0,0.45); border: 1px solid var(--border);
