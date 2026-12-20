@@ -221,7 +221,7 @@ static jmini::Value defaultSettings() {
     s["coverStyle"]          = jmini::Value::makeStr("portrait"); // portrait, landscape
     s["blurPx"]              = jmini::Value::makeInt(18);
     s["surfaceOpacity"]      = jmini::Value::makeInt(76);
-    s["language"]            = jmini::Value::makeStr("tr");       // tr, en
+    s["language"]            = jmini::Value::makeStr("en");       // en, tr
     s["autoCheckUpdates"]    = jmini::Value::makeBool(true);
     s["autoDownloadUpdates"] = jmini::Value::makeBool(false);
     s["showHero"]            = jmini::Value::makeBool(true);

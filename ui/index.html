@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr" data-theme="vice">
+<html lang="en" data-theme="vice">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,15 +12,15 @@
   <div class="ambient-bg" id="ambientBg"></div>
 
   <!-- Frameless native window controls (shown only inside native WebView2 host) -->
-  <div class="win-controls" id="winControls" aria-label="Pencere kontrolleri">
-    <button class="win-btn" id="winMin" title="Küçült" tabindex="-1">
+  <div class="win-controls" id="winControls" aria-label="Window controls">
+    <button class="win-btn" id="winMin" title="Minimize" tabindex="-1">
       <svg viewBox="0 0 12 12" width="11" height="11"><line x1="1.5" y1="6" x2="10.5" y2="6" stroke="currentColor" stroke-width="1.2"/></svg>
     </button>
-    <button class="win-btn" id="winMax" title="Ekranı Kapla" tabindex="-1">
+    <button class="win-btn" id="winMax" title="Maximize" tabindex="-1">
       <svg class="icon-max" viewBox="0 0 12 12" width="11" height="11"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
       <svg class="icon-restore" viewBox="0 0 12 12" width="11" height="11"><path d="M3.5 3.5V2a.5.5 0 0 1 .5-.5h6a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-.5.5H8.5" fill="none" stroke="currentColor" stroke-width="1.15"/><rect x="1.5" y="3.5" width="7" height="7" rx="0.8" fill="none" stroke="currentColor" stroke-width="1.15"/></svg>
     </button>
-    <button class="win-btn win-close" id="winClose" title="Kapat" tabindex="-1">
+    <button class="win-btn win-close" id="winClose" title="Close" tabindex="-1">
       <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
     </button>
   </div>
@@ -42,32 +42,32 @@
         <img src="/favicon.ico" alt="NoExcuse" class="brand-logo" />
         <div class="brand-text">
           <div class="brand-title">NoExcuse</div>
-          <div class="brand-sub" id="launcherVerSub">Launcher v1.2.0</div>
+          <div class="brand-sub" id="launcherVerSub">Launcher v1.2.1</div>
         </div>
       </div>
 
       <nav class="nav">
         <button class="nav-item active" data-view="library">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span data-i18n="navLibrary">Kütüphane</span>
+          <span data-i18n="navLibrary">Library</span>
           <span class="nav-pill" id="navGameCount">0</span>
         </button>
         <button class="nav-item" data-view="updates">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-          <span data-i18n="navUpdates">Güncellemeler</span>
+          <span data-i18n="navUpdates">Updates</span>
           <span class="nav-badge hidden" id="navUpdateBadge">0</span>
         </button>
         <button class="nav-item" data-view="customize">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-          <span data-i18n="navCustomize">Özelleştir</span>
+          <span data-i18n="navCustomize">Customize</span>
         </button>
         <button class="nav-item" data-view="folders">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span data-i18n="navFolders">Klasörler</span>
+          <span data-i18n="navFolders">Folders</span>
         </button>
         <button class="nav-item" data-view="system">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span data-i18n="navSystem">Sistem</span>
+          <span data-i18n="navSystem">System</span>
         </button>
       </nav>
 
@@ -77,11 +77,11 @@
           <span class="gpu-name" id="gpuName">GPU Detecting...</span>
         </div>
         <div class="sidebar-actions">
-          <button class="btn-icon-text" id="btnRescan" title="Yeniden Tara">
+          <button class="btn-icon-text" id="btnRescan" title="Rescan">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-            <span data-i18n="btnScan">Tara</span>
+            <span data-i18n="btnScan">Scan</span>
           </button>
-          <button class="btn-icon-text" id="btnLangToggle">TR</button>
+          <button class="btn-icon-text" id="btnLangToggle">EN</button>
         </div>
       </div>
     </aside>
@@ -92,20 +92,20 @@
       <header class="topbar" data-drag-region="true">
         <div class="search-wrap glass">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input type="text" id="searchInput" data-i18n-placeholder="searchPlaceholder" placeholder="Oyun ara..." />
+          <input type="text" id="searchInput" data-i18n-placeholder="searchPlaceholder" placeholder="Search games..." />
         </div>
 
         <div class="topbar-right">
           <div class="filter-pills" id="filterPills">
-            <button class="pill active" data-filter="all" data-i18n="filterAll">Tümü</button>
-            <button class="pill" data-filter="modded" data-i18n="filterModded">Kurulu</button>
-            <button class="pill" data-filter="update" data-i18n="filterUpdates">Güncelleme</button>
-            <button class="pill" data-filter="favorites" data-i18n="filterFavorites">Favoriler</button>
-            <button class="pill" data-filter="hidden" data-i18n="filterHidden">Gizli</button>
+            <button class="pill active" data-filter="all" data-i18n="filterAll">All</button>
+            <button class="pill" data-filter="modded" data-i18n="filterModded">Installed</button>
+            <button class="pill" data-filter="update" data-i18n="filterUpdates">Updates</button>
+            <button class="pill" data-filter="favorites" data-i18n="filterFavorites">Favorites</button>
+            <button class="pill" data-filter="hidden" data-i18n="filterHidden">Hidden</button>
           </div>
           <button class="btn btn-ghost" id="btnTopCheckUpd">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span data-i18n="btnCheckUpdates">Güncellemeleri Kontrol Et</span>
+            <span data-i18n="btnCheckUpdates">Check Updates</span>
           </button>
         </div>
       </header>
@@ -127,10 +127,10 @@
         </div>
 
         <div class="section-head">
-          <h2 id="libraryHeading" data-i18n="detectedGames">Algılanan Oyunlar</h2>
+          <h2 id="libraryHeading" data-i18n="detectedGames">Detected Games</h2>
           <div class="section-actions">
-            <select class="toolbar-select" id="sourceFilter" title="Kaynak">
-              <option value="all" data-i18n="srcAll">Tüm Kaynaklar</option>
+            <select class="toolbar-select" id="sourceFilter" title="Source">
+              <option value="all" data-i18n="srcAll">All Sources</option>
               <option value="Steam">Steam</option>
               <option value="Epic">Epic</option>
               <option value="GOG">GOG</option>
@@ -140,17 +140,17 @@
               <option value="Local">Local</option>
               <option value="Custom">Custom</option>
             </select>
-            <select class="toolbar-select" id="sortSelect" title="Sırala">
-              <option value="installed" data-i18n="sortInstalled">Kurulu Öncelikli</option>
-              <option value="az" data-i18n="sortAZ">İsim (A→Z)</option>
-              <option value="za" data-i18n="sortZA">İsim (Z→A)</option>
-              <option value="recent" data-i18n="sortRecent">Son Oynanan</option>
+            <select class="toolbar-select" id="sortSelect" title="Sort">
+              <option value="installed" data-i18n="sortInstalled">Installed First</option>
+              <option value="az" data-i18n="sortAZ">Name (A→Z)</option>
+              <option value="za" data-i18n="sortZA">Name (Z→A)</option>
+              <option value="recent" data-i18n="sortRecent">Recently Played</option>
             </select>
             <button class="btn btn-sm btn-ghost" id="btnAddGameInline">
-              <span data-i18n="btnAddFolder">+ Klasör Ekle</span>
+              <span data-i18n="btnAddFolder">+ Add Folder</span>
             </button>
             <button class="btn btn-sm btn-accent hidden" id="btnUpdateAllInline">
-              <span data-i18n="btnUpdateAll">Tümünü Güncelle</span>
+              <span data-i18n="btnUpdateAll">Update All</span>
             </button>
           </div>
         </div>
@@ -158,21 +158,21 @@
         <div class="games-grid" id="gamesGrid"></div>
         <div class="empty-state hidden" id="emptyState">
           <div class="empty-icon">🎮</div>
-          <h3 data-i18n="emptyTitle">Oyun bulunamadı</h3>
-          <p data-i18n="emptyDesc">FSR destekli bir oyun klasörü eklemek için "+ Klasör Ekle" butonunu kullanın.</p>
+          <h3 data-i18n="emptyTitle">No games found</h3>
+          <p data-i18n="emptyDesc">Use "+ Add Folder" to add a game or library folder containing FidelityFX DLLs.</p>
         </div>
       </section>
 
       <!-- VIEW: UPDATES -->
       <section class="view" id="view-updates">
         <div class="section-head">
-          <h2 data-i18n="updateCenterTitle">GitHub Güncelleme Merkezi</h2>
+          <h2 data-i18n="updateCenterTitle">GitHub Update Center</h2>
           <div class="section-actions">
             <button class="btn btn-accent" id="btnCheckUpdatesNow">
-              <span data-i18n="btnRefreshGitHub">GitHub'dan Kontrol Et</span>
+              <span data-i18n="btnRefreshGitHub">Check GitHub</span>
             </button>
             <button class="btn btn-primary" id="btnUpdateAllGames">
-              <span data-i18n="btnUpdateAll">Tüm Oyunları Güncelle</span>
+              <span data-i18n="btnUpdateAll">Update All</span>
             </button>
           </div>
         </div>
@@ -182,105 +182,105 @@
       <!-- VIEW: CUSTOMIZE -->
       <section class="view" id="view-customize">
         <div class="section-head">
-          <h2 data-i18n="customizeTitle">Görünüm ve Özelleştirme</h2>
+          <h2 data-i18n="customizeTitle">Appearance & Customization</h2>
         </div>
 
         <div class="panel glass">
           <div class="theme-panel-head">
-            <h3 data-i18n="themeHeading">Tema</h3>
+            <h3 data-i18n="themeHeading">Theme</h3>
             <label class="theme-sync-toggle">
-              <span data-i18n="optSyncTheme">Overlay Temasını Senkronize Et</span>
+              <span data-i18n="optSyncTheme">Sync Theme with In-Game Overlay</span>
               <input type="checkbox" id="optSyncTheme" checked />
               <span class="switch"></span>
             </label>
           </div>
           <div class="theme-grid" id="themeGrid"></div>
-          <p class="theme-sync-hint" data-i18n="optSyncThemeHint">Açıkken Launcher ve oyun içi NoExcuse-FG overlay teması birlikte değişir. Kapatarak ikisini ayrı temalarda kullanabilirsiniz.</p>
+          <p class="theme-sync-hint" data-i18n="optSyncThemeHint">When enabled, changing the theme in either the Launcher or the NoExcuse-FG overlay updates both. Turn off to use different themes.</p>
         </div>
 
         <div class="panel-grid">
           <div class="panel glass">
-            <h3 data-i18n="accentHeading">Özel Vurgu Rengi</h3>
+            <h3 data-i18n="accentHeading">Custom Accent Color</h3>
             <div class="accent-row">
               <input type="color" id="accentPicker" value="#ff4ca6" />
               <span id="accentHex">#ff4ca6</span>
-              <button class="btn btn-sm btn-ghost" id="btnResetAccent" data-i18n="btnReset">Sıfırla</button>
+              <button class="btn btn-sm btn-ghost" id="btnResetAccent" data-i18n="btnReset">Reset</button>
             </div>
 
-            <h3 class="mt" data-i18n="layoutHeading">Kart Görünümü</h3>
+            <h3 class="mt" data-i18n="layoutHeading">Card Layout</h3>
             <div class="seg-group" id="coverStyleGroup">
-              <button data-val="portrait" data-i18n="coverPortrait">Dikey Poster (2:3)</button>
-              <button data-val="landscape" data-i18n="coverLandscape">Yatay Banner (16:9)</button>
+              <button data-val="portrait" data-i18n="coverPortrait">Portrait Poster (2:3)</button>
+              <button data-val="landscape" data-i18n="coverLandscape">Landscape Banner (16:9)</button>
             </div>
 
-            <h3 class="mt" data-i18n="sizeHeading">Kart Boyutu</h3>
+            <h3 class="mt" data-i18n="sizeHeading">Card Size</h3>
             <div class="seg-group" id="cardSizeGroup">
-              <button data-val="compact" data-i18n="sizeCompact">Kompakt</button>
+              <button data-val="compact" data-i18n="sizeCompact">Compact</button>
               <button data-val="normal" data-i18n="sizeNormal">Normal</button>
-              <button data-val="large" data-i18n="sizeLarge">Büyük</button>
+              <button data-val="large" data-i18n="sizeLarge">Large</button>
             </div>
           </div>
 
           <div class="panel glass">
-            <h3 data-i18n="effectsHeading">Efektler & Davranış</h3>
+            <h3 data-i18n="effectsHeading">Effects & Behavior</h3>
             <label class="slider-row">
-              <span data-i18n="blurLabel">Cam Bulanıklığı (Blur)</span>
+              <span data-i18n="blurLabel">Glass Blur</span>
               <input type="range" id="blurSlider" min="0" max="32" step="2" value="18" />
               <span class="val" id="blurVal">18px</span>
             </label>
 
             <label class="slider-row">
-              <span data-i18n="opacityLabel">Cam Yüzey Opaklığı</span>
+              <span data-i18n="opacityLabel">Glass Surface Opacity</span>
               <input type="range" id="opacitySlider" min="55" max="98" step="1" value="76" />
               <span class="val" id="opacityVal">76%</span>
             </label>
 
             <label class="toggle-row">
-              <span data-i18n="optShowHero">Üst Hero Banner'ı Göster</span>
+              <span data-i18n="optShowHero">Show Hero Spotlight</span>
               <input type="checkbox" id="optShowHero" checked />
               <span class="switch"></span>
             </label>
 
             <label class="toggle-row">
-              <span data-i18n="optReduceMotion">Animasyonları Azalt</span>
+              <span data-i18n="optReduceMotion">Reduce Motion</span>
               <input type="checkbox" id="optReduceMotion" />
               <span class="switch"></span>
             </label>
 
             <label class="toggle-row">
-              <span data-i18n="optAutoCheck">Açılışta GitHub Güncellemelerini Kontrol Et</span>
+              <span data-i18n="optAutoCheck">Check GitHub Updates on Startup</span>
               <input type="checkbox" id="optAutoCheck" checked />
               <span class="switch"></span>
             </label>
 
             <label class="toggle-row">
-              <span data-i18n="optAutoDownload">Yeni Paketleri Otomatik İndir</span>
+              <span data-i18n="optAutoDownload">Auto-Download New Packages</span>
               <input type="checkbox" id="optAutoDownload" />
               <span class="switch"></span>
             </label>
 
             <label class="toggle-row">
-              <span data-i18n="optMinToTray">Kapatınca Sistem Tepsisine Küçült</span>
+              <span data-i18n="optMinToTray">Minimize to Tray on Close</span>
               <input type="checkbox" id="optMinToTray" />
               <span class="switch"></span>
             </label>
 
             <label class="toggle-row">
-              <span data-i18n="optStartWithWin">Windows Başlangıcında Çalıştır</span>
+              <span data-i18n="optStartWithWin">Start with Windows</span>
               <input type="checkbox" id="optStartWithWin" />
               <span class="switch"></span>
             </label>
 
-            <h3 class="mt" data-i18n="profileBackupHeading">Profil Yedekleme</h3>
+            <h3 class="mt" data-i18n="profileBackupHeading">Profile Backup</h3>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-sm btn-ghost" id="btnExportProfile" data-i18n="btnExportProfile">Dışa Aktar (JSON)</button>
-              <button class="btn btn-sm btn-ghost" id="btnImportProfile" data-i18n="btnImportProfile">İçe Aktar (JSON)</button>
+              <button class="btn btn-sm btn-ghost" id="btnExportProfile" data-i18n="btnExportProfile">Export (JSON)</button>
+              <button class="btn btn-sm btn-ghost" id="btnImportProfile" data-i18n="btnImportProfile">Import (JSON)</button>
             </div>
 
-            <h3 class="mt" data-i18n="langHeading">Dil / Language</h3>
+            <h3 class="mt" data-i18n="langHeading">Language / Dil</h3>
             <div class="seg-group" id="langGroup">
-              <button data-val="tr">Türkçe</button>
               <button data-val="en">English</button>
+              <button data-val="tr">Türkçe</button>
             </div>
           </div>
         </div>
@@ -289,11 +289,11 @@
       <!-- VIEW: FOLDERS -->
       <section class="view" id="view-folders">
         <div class="section-head">
-          <h2 data-i18n="foldersTitle">Özel Oyun Klasörleri</h2>
-          <button class="btn btn-accent" id="btnAddFolderMain" data-i18n="btnAddFolder">+ Klasör Ekle</button>
+          <h2 data-i18n="foldersTitle">Custom Game Folders</h2>
+          <button class="btn btn-accent" id="btnAddFolderMain" data-i18n="btnAddFolder">+ Add Folder</button>
         </div>
         <div class="panel glass">
-          <p class="muted" data-i18n="foldersDesc">Steam, Epic, GOG, Xbox, EA ve Ubisoft kütüphaneleri otomatik taranır. Farklı bir sürücü veya klasördeki oyunlar için buraya ekleyin.</p>
+          <p class="muted" data-i18n="foldersDesc">Steam, Epic, GOG, Xbox, EA, and Ubisoft libraries are scanned automatically. Add any extra folders here.</p>
           <div class="folder-list" id="folderList"></div>
         </div>
       </section>
@@ -301,23 +301,23 @@
       <!-- VIEW: SYSTEM & DIAGNOSTICS -->
       <section class="view" id="view-system">
         <div class="section-head">
-          <h2 data-i18n="systemTitle">Sistem & Tanılama</h2>
-          <button class="btn btn-accent" id="btnDiagBundle" data-i18n="btnDiagBundle">Tanı Paketi Oluştur (ZIP)</button>
+          <h2 data-i18n="systemTitle">System & Diagnostics</h2>
+          <button class="btn btn-accent" id="btnDiagBundle" data-i18n="btnDiagBundle">Create Support Bundle (ZIP)</button>
         </div>
 
         <div class="panel glass">
-          <h3 data-i18n="sysInfoHeading">Sistem Özeti</h3>
+          <h3 data-i18n="sysInfoHeading">System Summary</h3>
           <div class="sys-summary" id="sysSummary"></div>
         </div>
 
         <div class="panel-grid">
           <div class="panel glass">
-            <h3 data-i18n="cacheHeading">Önbellek & Disk Yönetimi</h3>
+            <h3 data-i18n="cacheHeading">Cache & Disk Management</h3>
             <div class="cache-list" id="cacheList"></div>
           </div>
 
           <div class="panel glass">
-            <h3 data-i18n="defaultProfileHeading">Global Varsayılan Profil Şablonu</h3>
+            <h3 data-i18n="defaultProfileHeading">Global Default Profile Template</h3>
             <div class="field">
               <span>FG Mode</span>
               <select id="defFgMode">
@@ -353,8 +353,8 @@
               </select>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-              <button class="btn btn-sm btn-primary" id="btnSaveDefProfile" data-i18n="btnSave">Kaydet</button>
-              <button class="btn btn-sm btn-accent" id="btnApplyDefAll" data-i18n="btnApplyAllGames">Tüm Kurulu Oyunlara Uygula</button>
+              <button class="btn btn-sm btn-primary" id="btnSaveDefProfile" data-i18n="btnSave">Save</button>
+              <button class="btn btn-sm btn-accent" id="btnApplyDefAll" data-i18n="btnApplyAllGames">Apply to All Installed Games</button>
             </div>
           </div>
         </div>
@@ -363,8 +363,8 @@
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
             <h3 style="margin:0">launcher.log</h3>
             <div style="display:flex;gap:8px">
-              <button class="btn btn-sm btn-ghost" id="btnRefreshLauncherLog" data-i18n="btnRefresh">Yenile</button>
-              <button class="btn btn-sm btn-danger" id="btnClearLauncherLog" data-i18n="btnClear">Temizle</button>
+              <button class="btn btn-sm btn-ghost" id="btnRefreshLauncherLog" data-i18n="btnRefresh">Refresh</button>
+              <button class="btn btn-sm btn-danger" id="btnClearLauncherLog" data-i18n="btnClear">Clear</button>
             </div>
           </div>
           <pre class="log-pre" id="launcherLogPre">(empty)</pre>
@@ -386,11 +386,11 @@
     </div>
 
     <div class="drawer-tabs">
-      <button class="dtab active" data-dtab="install" data-i18n="tabInstall">Kurulum</button>
+      <button class="dtab active" data-dtab="install" data-i18n="tabInstall">Install</button>
       <button class="dtab" data-dtab="fg">NoExcuse-FG</button>
       <button class="dtab" data-dtab="sr">NoExcuse-SR</button>
-      <button class="dtab" data-dtab="custom" data-i18n="tabGame">Oyun</button>
-      <button class="dtab" data-dtab="logs" data-i18n="tabLogs">Loglar</button>
+      <button class="dtab" data-dtab="custom" data-i18n="tabGame">Game</button>
+      <button class="dtab" data-dtab="logs" data-i18n="tabLogs">Logs</button>
     </div>
 
     <div class="drawer-body" id="drawerBody"></div>
@@ -400,7 +400,7 @@
   <div class="modal-backdrop hidden" id="acModalBackdrop"></div>
   <div class="modal glass hidden" id="acModal" role="dialog" aria-modal="true" aria-labelledby="acModalTitle">
     <div class="modal-head">
-      <h3 id="acModalTitle">Anti-Cheat Uyarısı</h3>
+      <h3 id="acModalTitle">Anti-Cheat Warning</h3>
       <button class="btn-close" id="btnAcClose">✕</button>
     </div>
     <div class="modal-body">
@@ -423,7 +423,7 @@
   <!-- Live Job Progress Toast/Drawer -->
   <div class="job-toast glass hidden" id="jobToast">
     <div class="job-head">
-      <span id="jobTitle">İşlem...</span>
+      <span id="jobTitle">Working...</span>
       <button class="btn-close-sm" id="btnCloseJob">✕</button>
     </div>
     <div class="progress-track"><div class="progress-fill" id="jobFill"></div></div>

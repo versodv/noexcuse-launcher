@@ -423,9 +423,9 @@ inline LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (lp == WM_RBUTTONUP && st) {
             HMENU menu = CreatePopupMenu();
             if (menu) {
-                AppendMenuW(menu, MF_STRING, ID_TRAY_OPEN, L"Aç / Open");
+                AppendMenuW(menu, MF_STRING, ID_TRAY_OPEN, L"Open");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"Çıkış / Exit");
+                AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"Exit");
                 POINT pt{};
                 GetCursorPos(&pt);
                 SetForegroundWindow(hwnd);

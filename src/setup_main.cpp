@@ -116,7 +116,7 @@ struct UiState {
     bool startChecked = true;
     bool launchChecked = true;
 
-    std::wstring status = L"Kuruluma hazır.";
+    std::wstring status = L"Ready to install.";
     std::wstring installedExePath;
     Options opts;
 } g_ui;
@@ -316,37 +316,37 @@ void postDone(HWND hwnd, bool ok, const std::wstring& msg) {
 bool performInstall(const Options& opt, HWND hwnd, std::wstring& outExe, std::wstring& outErr) {
     std::wstring dir = trimTrailingSlash(opt.installDir);
     if (dir.size() < 4 || dir[1] != L':') {
-        outErr = L"Geçersiz kurulum klasörü.";
+        outErr = L"Invalid installation folder.";
         return false;
     }
 
-    postProgress(hwnd, 10, L"Çalışan örnekler kontrol ediliyor...");
+    postProgress(hwnd, 10, L"Checking for running instances...");
     if (!opt.noReg) {
         killRunningLauncher();
         Sleep(250);
     }
 
-    postProgress(hwnd, 25, L"Kurulum klasörü hazırlanıyor...");
+    postProgress(hwnd, 25, L"Preparing installation folder...");
     if (!ensureDirRecursive(dir)) {
-        outErr = L"Kurulum klasörü oluşturulamadı:\n" + dir;
+        outErr = L"Could not create installation folder:\n" + dir;
         return false;
     }
 
-    postProgress(hwnd, 45, L"NoExcuseLauncher.exe çıkarılıyor...");
+    postProgress(hwnd, 45, L"Extracting NoExcuseLauncher.exe...");
     const void* exeData = nullptr;
     DWORD exeSize = 0;
     if (!loadResource(kResExe, &exeData, &exeSize)) {
-        outErr = L"Gömülü uygulama verisi okunamadı.";
+        outErr = L"Failed to read embedded application data.";
         return false;
     }
 
     std::wstring exeDest = joinPath(dir, kExeName);
     if (!writeFileExact(exeDest, exeData, exeSize)) {
-        outErr = L"Dosya yazılamadı (uygulama açık olabilir veya yetki yetersiz):\n" + exeDest;
+        outErr = L"Could not write file (the app may be open or permissions are insufficient):\n" + exeDest;
         return false;
     }
 
-    postProgress(hwnd, 65, L"Simge ve kaldırıcı kopyalanıyor...");
+    postProgress(hwnd, 65, L"Copying icon and uninstaller...");
     const void* icoData = nullptr;
     DWORD icoSize = 0;
     if (loadResource(kResIcoFile, &icoData, &icoSize)) {
@@ -357,14 +357,14 @@ bool performInstall(const Options& opt, HWND hwnd, std::wstring& outExe, std::ws
     std::wstring uninstDest = joinPath(dir, kUninstName);
     if (!selfPath.empty() && _wcsicmp(selfPath.c_str(), uninstDest.c_str()) != 0) {
         if (!CopyFileW(selfPath.c_str(), uninstDest.c_str(), FALSE)) {
-            outErr = L"Kaldırıcı kopyalanamadı:\n" + uninstDest;
+            outErr = L"Could not copy uninstaller:\n" + uninstDest;
             return false;
         }
     }
 
     int shortcutFails = 0;
     if (!opt.noShortcuts) {
-        postProgress(hwnd, 82, L"Kısayollar oluşturuluyor...");
+        postProgress(hwnd, 82, L"Creating shortcuts...");
         std::wstring desc = L"NoExcuse Launcher - Unified Manager for NoExcuse-FG & NoExcuse-SR";
         if (opt.desktopShortcut) {
             std::wstring desk = getKnownPath(FOLDERID_Desktop);
@@ -381,26 +381,26 @@ bool performInstall(const Options& opt, HWND hwnd, std::wstring& outExe, std::ws
     }
 
     if (!opt.noReg) {
-        postProgress(hwnd, 94, L"Windows Uygulamalar listesine kaydediliyor...");
+        postProgress(hwnd, 94, L"Registering in Windows Apps & Features...");
         if (!registerUninstall(dir, exeDest, uninstDest, exeSize)) {
-            outErr = L"Windows Uygulamalar kaydı oluşturulamadı.";
+            outErr = L"Could not register uninstall entry in Windows.";
             return false;
         }
     }
 
     outExe = exeDest;
     postProgress(hwnd, 100, shortcutFails > 0
-        ? L"Kurulum tamamlandı (bazı kısayollar oluşturulamadı)."
-        : L"Kurulum başarıyla tamamlandı!");
+        ? L"Installation complete (some shortcuts could not be created)."
+        : L"Installation completed successfully!");
     return true;
 }
 
 bool performUninstall(bool silent, bool purgeData) {
     if (!silent) {
         int res = MessageBoxW(nullptr,
-                              L"NoExcuse Launcher bilgisayarınızdan kaldırılsın mı?\n\n"
-                              L"(Oyunlarınızdaki NoExcuse-FG / SR kurulumları etkilenmez.)",
-                              L"NoExcuse Launcher Kaldır",
+                              L"Uninstall NoExcuse Launcher from your computer?\n\n"
+                              L"(Your NoExcuse-FG / SR installations inside game folders will not be affected.)",
+                              L"Uninstall NoExcuse Launcher",
                               MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
         if (res != IDYES) return false;
     }
@@ -441,8 +441,8 @@ bool performUninstall(bool silent, bool purgeData) {
         if (std::filesystem::exists(dataDir, ec)) {
             bool shouldPurge = purgeData;
             if (!silent && !shouldPurge) {
-                std::wstring q = L"Kullanıcı verileri (ayarlar, kapak önbelleği ve indirilen paketler) de silinsin mi?\n\n" + dataDir;
-                shouldPurge = (MessageBoxW(nullptr, q.c_str(), L"NoExcuse Launcher Verileri",
+                std::wstring q = L"Also delete user data (settings, cover cache, and downloaded packages)?\n\n" + dataDir;
+                shouldPurge = (MessageBoxW(nullptr, q.c_str(), L"NoExcuse Launcher Data",
                                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES);
             }
             if (shouldPurge && dataDir.size() > 20 &&
@@ -453,7 +453,7 @@ bool performUninstall(bool silent, bool purgeData) {
     }
 
     if (!silent) {
-        MessageBoxW(nullptr, L"NoExcuse Launcher başarıyla kaldırıldı.", L"NoExcuse Launcher", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(nullptr, L"NoExcuse Launcher was uninstalled successfully.", L"NoExcuse Launcher", MB_OK | MB_ICONINFORMATION);
     }
     return true;
 }
@@ -473,7 +473,7 @@ void browseFolder(HWND hwnd) {
     DWORD opts = 0;
     pfd->GetOptions(&opts);
     pfd->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    pfd->SetTitle(L"NoExcuse Launcher Kurulum Klasörünü Seç");
+    pfd->SetTitle(L"Select NoExcuse Launcher Installation Folder");
 
     wchar_t cur[MAX_PATH * 2]{};
     GetWindowTextW(g_ui.dirEdit, cur, MAX_PATH * 2);
@@ -646,7 +646,7 @@ void startInstall(HWND hwnd) {
         CoUninitialize();
         if (ok) {
             g_ui.installedExePath = outExe;
-            postDone(hwnd, true, L"Kurulum tamamlandı! Başlat'a tıklayarak açabilirsiniz.");
+            postDone(hwnd, true, L"Installation complete! Click Launch to open.");
         } else {
             postDone(hwnd, false, outErr);
         }
@@ -684,7 +684,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
         // Browse button (owner-drawn)
         g_ui.browseBtn = CreateWindowExW(
-            0, L"BUTTON", L"Gözat...",
+            0, L"BUTTON", L"Browse...",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
             S(444), S(136), S(74), S(34),
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBrowseBtn)), hInst, nullptr);
@@ -695,32 +695,32 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_ui.launchChecked  = g_ui.opts.launchAfter;
 
         g_ui.chkDesktop = CreateWindowExW(
-            0, L"BUTTON", L"Masaüstü kısayolu oluştur",
+            0, L"BUTTON", L"Create Desktop shortcut",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
             S(42), S(182), S(460), S(24),
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdChkDesktop)), hInst, nullptr);
 
         g_ui.chkStart = CreateWindowExW(
-            0, L"BUTTON", L"Başlat Menüsü kısayolu oluştur",
+            0, L"BUTTON", L"Create Start Menu shortcut",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
             S(42), S(208), S(460), S(24),
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdChkStart)), hInst, nullptr);
 
         g_ui.chkLaunch = CreateWindowExW(
-            0, L"BUTTON", L"Kurulum tamamlandığında NoExcuse Launcher'ı başlat",
+            0, L"BUTTON", L"Launch NoExcuse Launcher after installation",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
             S(42), S(234), S(460), S(24),
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdChkLaunch)), hInst, nullptr);
 
         // Action buttons
         g_ui.cancelBtn = CreateWindowExW(
-            0, L"BUTTON", L"İptal",
+            0, L"BUTTON", L"Cancel",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
             S(338), S(328), S(90), S(36),
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdCancelBtn)), hInst, nullptr);
 
         g_ui.installBtn = CreateWindowExW(
-            0, L"BUTTON", L"Kur",
+            0, L"BUTTON", L"Install",
             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
             S(438), S(328), S(98), S(36),
             hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdInstallBtn)), hInst, nullptr);
@@ -755,7 +755,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (id == kIdBrowseBtn) {
             FillRect(hdc, &rc, g_ui.brCard);
-            drawGradientButton(hdc, rc, L"Gözat...", hover, disabled, false);
+            drawGradientButton(hdc, rc, L"Browse...", hover, disabled, false);
             return TRUE;
         }
         if (id == kIdCancelBtn) {
@@ -823,7 +823,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             delete[] msgPtr;
         }
         EnableWindow(g_ui.cancelBtn, TRUE);
-        SetWindowTextW(g_ui.cancelBtn, L"Kapat");
+        SetWindowTextW(g_ui.cancelBtn, L"Close");
         if (ok) {
             if (g_ui.opts.launchAfter) {
                 launchApp(g_ui.installedExePath);
@@ -831,7 +831,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             EnableWindow(g_ui.installBtn, TRUE);
-            SetWindowTextW(g_ui.installBtn, L"Başlat");
+            SetWindowTextW(g_ui.installBtn, L"Launch");
         } else {
             EnableWindow(g_ui.dirEdit, TRUE);
             EnableWindow(g_ui.browseBtn, TRUE);
@@ -839,7 +839,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             EnableWindow(g_ui.chkStart, TRUE);
             EnableWindow(g_ui.chkLaunch, TRUE);
             EnableWindow(g_ui.installBtn, TRUE);
-            MessageBoxW(hwnd, g_ui.status.c_str(), L"Kurulum Hatası", MB_OK | MB_ICONERROR);
+            MessageBoxW(hwnd, g_ui.status.c_str(), L"Installation Error", MB_OK | MB_ICONERROR);
         }
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
@@ -883,7 +883,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(hdc, g_ui.fontSub);
         SetTextColor(hdc, cMuted);
         RECT rSub = {S(95), S(58), S(530), S(80)};
-        DrawTextW(hdc, L"NoExcuse-FG ve NoExcuse-SR Birleşik Kurulum Sihirbazı", -1, &rSub, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, L"Unified Setup Wizard for NoExcuse-FG & NoExcuse-SR", -1, &rSub, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         // Main card
         RECT rCard = {S(24), S(100), S(536), S(268)};
@@ -892,7 +892,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(hdc, g_ui.fontLabel);
         SetTextColor(hdc, RGB(208, 216, 232));
         RECT rLbl = {S(42), S(113), S(320), S(132)};
-        DrawTextW(hdc, L"Kurulum Klasörü", -1, &rLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, L"Installation Folder", -1, &rLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         // Rounded input frame around EDIT control
         RECT rInputFrame = {S(42), S(136), S(438), S(170)};
@@ -929,7 +929,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(hdc, g_ui.fontSmall);
         SetTextColor(hdc, cDim);
         RECT rFoot = {S(26), S(334), S(320), S(358)};
-        DrawTextW(hdc, L"versodv • Yönetici izni gerekmez • ~2.3 MB", -1, &rFoot, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, L"versodv • No admin required • ~2.3 MB", -1, &rFoot, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(hdc, oldF);
         EndPaint(hwnd, &ps);
@@ -1052,7 +1052,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
     int py = (sy - winH) / 2;
 
     HWND hwnd = CreateWindowExW(
-        0, kWndClass, L"NoExcuse Launcher v" NE_LAUNCHER_VER_WSTR L" — Kurulum",
+        0, kWndClass, L"NoExcuse Launcher v" NE_LAUNCHER_VER_WSTR L" — Setup",
         style, px, py, winW, winH,
         nullptr, nullptr, hInst, nullptr);
     if (!hwnd) {

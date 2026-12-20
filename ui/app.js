@@ -167,7 +167,7 @@
   let offlineWarned = false;
 
   const $ = (s) => document.querySelector(s);
-  const t = (k) => (I18N[state?.settings?.language || "tr"]?.[k]) || I18N.tr[k] || k;
+  const t = (k) => (I18N[state?.settings?.language || "en"]?.[k]) || I18N.en[k] || k;
   const displayName = (g) => g?.override?.customName?.trim() || g?.name || "";
   const fmtBytes = (b) => {
     const n = Number(b) || 0;
@@ -238,13 +238,15 @@
     const grid = $("#gamesGrid");
     grid.className = `games-grid size-${s.cardSize || "normal"} aspect-${s.coverStyle || "portrait"}`;
 
-    $("#btnLangToggle").textContent = (s.language || "tr").toUpperCase();
+    const curLang = s.language || "en";
+    html.setAttribute("lang", curLang);
+    $("#btnLangToggle").textContent = curLang.toUpperCase();
     document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
     document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
 
     document.querySelectorAll("#coverStyleGroup button").forEach((b) => b.classList.toggle("active", b.dataset.val === (s.coverStyle || "portrait")));
     document.querySelectorAll("#cardSizeGroup button").forEach((b) => b.classList.toggle("active", b.dataset.val === (s.cardSize || "normal")));
-    document.querySelectorAll("#langGroup button").forEach((b) => b.classList.toggle("active", b.dataset.val === (s.language || "tr")));
+    document.querySelectorAll("#langGroup button").forEach((b) => b.classList.toggle("active", b.dataset.val === curLang));
   }
 
   function renderThemeGrid() {
@@ -955,9 +957,9 @@
         renderLibrary();
       }
     } catch {
-      const msg = (state.settings.language === "en")
-        ? "Connection lost — please reopen NoExcuse Launcher."
-        : "Bağlantı kesildi — ayarlar kaydedilemedi, NoExcuse Launcher'ı yeniden açın.";
+      const msg = (state.settings.language === "tr")
+        ? "Bağlantı kesildi — ayarlar kaydedilemedi, NoExcuse Launcher'ı yeniden açın."
+        : "Connection lost — please reopen NoExcuse Launcher.";
       showToast(msg);
     }
   }
@@ -1045,7 +1047,7 @@
     try { state = await API("/api/scan", { method: "POST" }); renderAll(); startCoverPoll(); }
     catch (err) { showToast(err?.message || "Error"); }
   };
-  $("#btnLangToggle").onclick = () => updateSettings({ language: state.settings.language === "tr" ? "en" : "tr" });
+  $("#btnLangToggle").onclick = () => updateSettings({ language: (state.settings.language || "en") === "en" ? "tr" : "en" });
   $("#btnTopCheckUpd").onclick = $("#btnCheckUpdatesNow").onclick = async () => {
     showToast(t("btnCheckUpdates") + "...");
     try {

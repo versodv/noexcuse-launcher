@@ -93,7 +93,8 @@ jobs:
           - Built-in anti-cheat warning guard with explicit user confirmation before installing/updating
           - Improved game discovery & launch reliability (recursive Shipping EXE search, `%LOCALAPPDATA%` VODKA/LARP detection, detailed launch error reporting)
           - System & Diagnostics tab: one-click Support Bundle (`.zip`), cache cleaner, global profile templates, JSON export/import, and built-in Self-Update
-          - 8 themes with optional bidirectional NoExcuse-FG overlay theme sync, custom accent/blur/opacity, per-game overrides (rename, pin, hide, custom EXE/args, custom poster & hero banner), window bounds memory, System Tray & TR/EN UI
+          - English-first Setup installer & Launcher UI (defaults to English on first launch, with 1-click EN/TR toggle in the sidebar)
+          - 8 themes with optional bidirectional NoExcuse-FG overlay theme sync, custom accent/blur/opacity, per-game overrides (rename, pin, hide, custom EXE/args, custom poster & hero banner), window bounds memory, and System Tray
 
           ## SHA-256 Checksums
           ``````text
