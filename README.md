@@ -27,7 +27,7 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 
 ## Quick Start (3 Steps)
 
-1. **Download:** Grab `NoExcuseLauncher-Setup-v1.0.0.exe` from [Releases](https://github.com/versodv/noexcuse-launcher/releases/latest).
+1. **Download:** Grab `NoExcuseLauncher-Setup-v1.1.0.exe` from [Releases](https://github.com/versodv/noexcuse-launcher/releases/latest).
 2. **Install:** Run the setup (no administrator rights needed). It creates Desktop & Start Menu shortcuts and can be uninstalled anytime from Windows Apps & Features.
 3. **Pick a Game & Click Install:** Open the launcher, click any detected game, choose **NoExcuse-FG**, **NoExcuse-SR**, or both, and click **Install / Update**.
 
@@ -41,7 +41,7 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 - **Protected Folders Supported:** Automatically prompts for Windows permission (UAC) only when a game is installed inside a protected folder like `Program Files`.
 
 ### Personalization
-- **6 Built-In Themes + Custom Accent:** Switch between `Vice Sunset`, `Fluent Dark`, `Tactical`, `Midnight OLED`, `Crimson`, and `Minimal Light`, adjust glass blur & opacity, and toggle **Turkish / English**.
+- **8 Built-In Themes + Custom Accent:** Switch between `Vice Sunset`, `Fluent Glass`, `Tactical HUD`, `Minimal OLED`, `Compact Pro`, `Classic`, `Crimson`, and `Minimal Light` (with optional bidirectional overlay theme sync), adjust glass blur & opacity, and toggle **Turkish / English**.
 - **Per-Game Customization:** Rename games, **pin favorites** to the top, **hide** games you don't need, set custom `.exe` / launch arguments, and pick your own **poster** or **hero banner** artwork.
 - **Desktop Convenience:** Remembers window size & position, supports minimizing to the **System Tray**, optional **Start with Windows**, and quick shortcuts (`Ctrl+F` search, `Esc` close, `F5` rescan).
 
@@ -56,6 +56,33 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 
 - **Windows 10 or Windows 11 (64-bit)**
 - Microsoft Edge WebView2 Runtime *(pre-installed on Windows 11; automatically falls back to Edge app mode if missing)*
+
+### Official AMD FSR DLLs & First-Time Shader Compilation
+- **Your own official AMD FSR DLLs are required:** Neither NoExcuse-FG nor NoExcuse-SR distributes AMD binaries, neural weights, or derived shaders. Their installers automatically locate your local official AMD DLLs (`4.0.2.4555` for FG, `4.1.2.4555` for SR) or offer to download the official AMD FidelityFX SDK `v2.4.0`.
+- **One-time local shader compilation:**
+  - **NoExcuse-SR:** Compiles 384 unified shaders once into `%LOCALAPPDATA%\FSR412_RDNA3_Opt\` (~1–2 minutes per the SR release notes; shared cache avoids ~70 MB per-game duplication per the SR README).
+  - **NoExcuse-FG:** No shader build is required on RDNA 4 (native FP8). On RDNA 3/3.5 and RDNA 2, local shader packs are built once into `%LOCALAPPDATA%\RDNA3-MLFG\`.
+
+### Supported Hardware & Behavior on Unsupported GPUs
+- **Supported GPUs:** AMD **RDNA 4** (`RX 9000` — FG), **RDNA 3 / 3.5** (`RX 7000` & handheld APUs — FG + SR), and **RDNA 2** (`RX 6000` — FG + SR; SR's RDNA 2 backend has not yet been benchmarked on physical RDNA 2 hardware).
+- **Other GPUs (NVIDIA, Intel, pre-RDNA 2 AMD):**
+  - *Launcher (`src/launcher_main.cpp`):* Queries the primary DXGI adapter (`detectGpuName()`) for display and logging only; it does **not** block installation on unsupported GPUs.
+  - *NoExcuse-SR (`src/fsr412_transpiler.cpp` / `src/proxy_dll.cpp`):* First-time setup aborts on non-AMD GPUs (`ERROR: No AMD GPU adapter found`) and fails on AMD GPUs lacking FSR 4.1.2 INT8 target shaders; at runtime without a valid shader cache, the proxy falls back to stock passthrough.
+  - *NoExcuse-FG (`src/wrapper.cpp` `detectGpuPath()`):* Falls back to `GpuPath::RDNA2_SWM` (SM 6.6 Software-WMMA) when AMD's `AmdExtD3DCreateInterface` probe fails. This fallback is **untested and unsupported** on non-AMD or pre-RDNA 2 GPUs.
+
+---
+
+## Security & Verification
+
+- **What SHA-256 verification guarantees:** When downloading packages or launcher updates, `src/updater.h` fetches `SHA256SUMS.txt` from the GitHub release and verifies the file using Windows CNG SHA-256. This detects corrupted or truncated downloads and rejects mismatched files.
+- **What it does NOT guarantee:** Because `SHA256SUMS.txt` is hosted in the same GitHub release and binaries are not Authenticode-signed, SHA-256 verification does **not** protect against a compromised GitHub account, CI pipeline, or release where both files were modified together. Additionally, if a release omits `SHA256SUMS.txt` or it cannot be fetched, the launcher logs `[INFO]` and proceeds rather than failing closed.
+- **Planned:** Cryptographically signed releases / signed manifest verification and fail-closed checksum enforcement (**Planned**).
+
+---
+
+## Screenshots
+
+`TODO` — Screenshots (Library view, Game Install drawer, FG/SR Settings editor, Diagnostics tab) will be added in [docs/screenshots/](docs/screenshots/).
 
 ---
 
