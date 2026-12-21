@@ -224,23 +224,71 @@ bool writeFileExact(const std::wstring& path, const void* data, DWORD size) {
 }
 
 void killRunningLauncher() {
+    struct ProcItem {
+        DWORD pid;
+        HANDLE handle;
+    };
+    std::vector<ProcItem> procs;
+    DWORD selfPid = GetCurrentProcessId();
+
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return;
     PROCESSENTRY32W pe{};
     pe.dwSize = sizeof(pe);
     if (Process32FirstW(snap, &pe)) {
         do {
-            if (_wcsicmp(pe.szExeFile, kExeName) == 0) {
+            if (pe.th32ProcessID != selfPid && _wcsicmp(pe.szExeFile, kExeName) == 0) {
                 HANDLE hp = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
-                if (hp) {
-                    TerminateProcess(hp, 0);
-                    WaitForSingleObject(hp, 2000);
-                    CloseHandle(hp);
-                }
+                if (!hp) hp = OpenProcess(SYNCHRONIZE, FALSE, pe.th32ProcessID);
+                if (hp) procs.push_back({pe.th32ProcessID, hp});
             }
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
+
+    if (procs.empty()) return;
+
+    // Request polite shutdown for any top-level launcher windows (e.g. manual Setup runs)
+    struct CloseCtx { const std::vector<ProcItem>* procs; };
+    CloseCtx ctx{ &procs };
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<CloseCtx*>(lp);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        for (const auto& item : *c->procs) {
+            if (item.pid == pid) {
+                PostMessageW(w, WM_CLOSE, 0, 0);
+                break;
+            }
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+
+    // Wait up to 4000ms for graceful exit (WebView2 + settings.json flush) before TerminateProcess fallback
+    const ULONGLONG deadline = GetTickCount64() + 4000ULL;
+    for (;;) {
+        bool anyAlive = false;
+        for (const auto& item : procs) {
+            if (WaitForSingleObject(item.handle, 0) == WAIT_TIMEOUT) {
+                anyAlive = true;
+                break;
+            }
+        }
+        if (!anyAlive) break;
+        ULONGLONG now = GetTickCount64();
+        if (now >= deadline) break;
+        DWORD step = static_cast<DWORD>(std::min<ULONGLONG>(100ULL, deadline - now));
+        Sleep(step);
+    }
+
+    // Fallback: forcefully terminate any instance still alive after the grace window
+    for (const auto& item : procs) {
+        if (WaitForSingleObject(item.handle, 0) == WAIT_TIMEOUT) {
+            TerminateProcess(item.handle, 0);
+            WaitForSingleObject(item.handle, 2000);
+        }
+        CloseHandle(item.handle);
+    }
 }
 
 bool createShortcut(const std::wstring& lnkPath, const std::wstring& targetExe, const std::wstring& workDir, const std::wstring& desc) {
@@ -341,7 +389,15 @@ bool performInstall(const Options& opt, HWND hwnd, std::wstring& outExe, std::ws
     }
 
     std::wstring exeDest = joinPath(dir, kExeName);
-    if (!writeFileExact(exeDest, exeData, exeSize)) {
+    bool wroteExe = false;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        if (writeFileExact(exeDest, exeData, exeSize)) {
+            wroteExe = true;
+            break;
+        }
+        Sleep(250);
+    }
+    if (!wroteExe) {
         outErr = L"Could not write file (the app may be open or permissions are insufficient):\n" + exeDest;
         return false;
     }

@@ -42,7 +42,7 @@
         <img src="/favicon.ico" alt="NoExcuse" class="brand-logo" />
         <div class="brand-text">
           <div class="brand-title">NoExcuse</div>
-          <div class="brand-sub" id="launcherVerSub">Launcher v1.2.1</div>
+          <div class="brand-sub" id="launcherVerSub">Launcher v1.2.2</div>
         </div>
       </div>
 
@@ -339,17 +339,27 @@
                 <option value="crimson">CRIMSON</option><option value="light">LIGHT</option>
               </select>
             </div>
+            <label class="toggle-row mt-sm">
+              <span data-i18n="fgAntiGhost">Anti-Ghosting (3×–6×)</span>
+              <input type="checkbox" id="defFgAntiGhost" />
+              <span class="switch"></span>
+            </label>
             <div class="field mt-sm">
               <span>SR Mode</span>
               <select id="defSrMode">
-                <option value="FSR4+">FSR4+</option><option value="FSR4-">FSR4-</option>
+                <option value="FSR4+">FSR4+ (RDNA4 FP8 Quality)</option>
+                <option value="FSR4-">FSR4- (Half-Width Fast)</option>
+                <option value="FSR4- Lite">FSR4- Lite (Max Performance)</option>
               </select>
             </div>
             <div class="field mt-sm">
               <span>SR RCAS Sharpness</span>
               <select id="defSrSharp">
-                <option value="Auto">Auto</option><option value="Off">Off</option>
-                <option value="30">30%</option><option value="50">50%</option><option value="70">70%</option>
+                <option value="Auto">Auto</option>
+                <option value="0.00">Off (0.00)</option>
+                <option value="0.30">30% (0.30)</option>
+                <option value="0.50">50% (0.50)</option>
+                <option value="0.70">70% (0.70)</option>
               </select>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">

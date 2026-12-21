@@ -17,6 +17,7 @@
 #include <thread>
 #include <map>
 #include <deque>
+#include <unordered_map>
 #include <unordered_set>
 #include <memory>
 #include <chrono>
@@ -55,6 +56,7 @@ struct AppState {
     std::map<std::string, std::shared_ptr<updater::JobState>> jobs;
     std::deque<std::string> jobOrder;
     std::unordered_set<std::string> activeGameOps;
+    std::unordered_map<std::string, uint64_t> lastLaunchTickByGame;
     std::atomic<int> nextJobId{1};
     std::atomic<bool> updateAllBusy{false};
 
@@ -112,6 +114,8 @@ static std::string detectGpuName() {
 }
 
 static void saveSettingsLocked();
+static bool isRunningUnderElevatedToken();
+static bool dirNeedsAdmin(const std::wstring& dir);
 static bool writeIniBatchSafe(const std::wstring& iniPath, const std::string& section,
                               const std::vector<std::pair<std::string, std::string>>& kvs,
                               std::string& outErr);
@@ -150,25 +154,46 @@ static void writeThemeSyncIniLocked(bool syncEnabled, const std::string& theme, 
 
 static void propagateThemeToGamesAsync(const std::string& theme) {
     std::string norm = normalizeThemeName(theme);
-    std::vector<std::wstring> dllDirs;
+    std::vector<std::pair<std::string, std::wstring>> targets;
     {
         std::lock_guard<std::mutex> lk(g_app.mtx);
         for (const auto& g : g_app.games) {
-            if (g.fgInstalled && !g.dllDir.empty()) dllDirs.push_back(wutil::utf8ToWide(g.dllDir));
+            if (g.fgInstalled && !g.dllDir.empty()) {
+                targets.push_back({g.id, wutil::utf8ToWide(g.dllDir)});
+            }
         }
     }
-    if (dllDirs.empty()) return;
-    std::thread([dllDirs = std::move(dllDirs), norm]() {
-        for (const auto& d : dllDirs) {
+    if (targets.empty()) return;
+    std::thread([targets = std::move(targets), norm]() {
+        for (const auto& item : targets) {
+            const std::string& gid = item.first;
+            const std::wstring& d  = item.second;
             std::wstring p = d + L"\\rdna3_mlfg.ini";
             if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            std::string curIniTheme = normalizeThemeName(wutil::readIniValue(p, "Settings", "OverlayTheme", "vice"));
+            if (curIniTheme == norm) {
+                std::lock_guard<std::mutex> lk(g_app.mtx);
+                for (auto& g : g_app.games) {
+                    if (g.id == gid) { g.fgConfig["theme"] = jmini::Value::makeStr(norm); break; }
+                }
+                continue;
+            }
+            if (g_app.headlessMode.load() && dirNeedsAdmin(d) && !isRunningUnderElevatedToken()) {
+                continue;
+            }
             std::string err;
-            writeIniBatchSafe(p, "Settings", {{"OverlayTheme", norm}}, err);
+            if (writeIniBatchSafe(p, "Settings", {{"OverlayTheme", norm}}, err)) {
+                std::lock_guard<std::mutex> lk(g_app.mtx);
+                for (auto& g : g_app.games) {
+                    if (g.id == gid) { g.fgConfig["theme"] = jmini::Value::makeStr(norm); break; }
+                }
+            }
         }
     }).detach();
 }
 
-static bool pollThemeSyncFromDisk() {
+static bool pollThemeSyncFromDisk(bool* outPropagated = nullptr) {
+    if (outPropagated) *outPropagated = false;
     if (g_app.themeSyncPath.empty()) return false;
     uint64_t wt = getFileWriteTime64(g_app.themeSyncPath);
     if (wt == 0 || wt == g_app.themeSyncLastWrite) return false;
@@ -208,8 +233,96 @@ static bool pollThemeSyncFromDisk() {
             if (changed) saveSettingsLocked();
         }
     }
-    if (!propagateTh.empty()) propagateThemeToGamesAsync(propagateTh);
+    if (!propagateTh.empty()) {
+        if (outPropagated) *outPropagated = true;
+        propagateThemeToGamesAsync(propagateTh);
+    }
     return changed;
+}
+
+static void reconcileThemeSyncOnStartup() {
+    bool alreadyPropagated = false;
+    if (GetFileAttributesW(g_app.themeSyncPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        pollThemeSyncFromDisk(&alreadyPropagated);
+    } else {
+        std::lock_guard<std::mutex> lk(g_app.mtx);
+        writeThemeSyncIniLocked(g_app.settings.getBool("syncThemeWithOverlay", true),
+                                g_app.settings.getStr("theme", "vice"), true);
+    }
+    if (!alreadyPropagated) {
+        std::string curTheme;
+        bool syncOn = false;
+        bool anyMismatch = false;
+        {
+            std::lock_guard<std::mutex> lk(g_app.mtx);
+            syncOn = g_app.settings.getBool("syncThemeWithOverlay", true);
+            curTheme = normalizeThemeName(g_app.settings.getStr("theme", "vice"));
+            if (syncOn) {
+                for (const auto& g : g_app.games) {
+                    if (g.fgInstalled && !g.dllDir.empty()) {
+                        if (normalizeThemeName(g.fgConfig.getStr("theme", "vice")) != curTheme) {
+                            anyMismatch = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (syncOn && anyMismatch) {
+            propagateThemeToGamesAsync(curTheme);
+        }
+    }
+}
+
+static std::vector<std::pair<std::string, std::string>> buildFgIniKvs(const jmini::Value& fg) {
+    std::vector<std::pair<std::string, std::string>> kvs;
+    kvs.push_back({"ConfigVersion", "158"});
+    if (fg.get("mode")) {
+        std::string m = wutil::trim(fg.getStr("mode"));
+        std::string ml = wutil::toLower(m);
+        if (ml == "auto" || ml == "dfg" || ml == "0" || ml.empty()) {
+            m = "DFG";
+        } else {
+            int mv = std::clamp(atoi(m.c_str()), 2, 6);
+            m = std::to_string(mv);
+            if (!fg.get("multiplier")) {
+                kvs.push_back({"FrameGenMultiplier", m});
+            }
+        }
+        kvs.push_back({"FrameGenMode", m});
+    }
+    if (fg.get("multiplier"))           kvs.push_back({"FrameGenMultiplier", std::to_string(std::clamp(fg.getInt("multiplier", 4), 2, 6))});
+    if (fg.get("vrrMode"))              kvs.push_back({"AutoVrrCap", std::to_string(std::clamp(fg.getInt("vrrMode", 1), 0, 2))});
+    if (fg.get("manualHz"))             kvs.push_back({"ManualVrrHz", std::to_string(std::clamp(fg.getInt("manualHz", 144), 30, 600))});
+    if (fg.get("dfgAuto"))              kvs.push_back({"DfgAuto", fg.getInt("dfgAuto", 1) ? "1" : "0"});
+    if (fg.get("dfgTarget"))            kvs.push_back({"DfgTargetFps", std::to_string(std::clamp(fg.getInt("dfgTarget", 180), 40, 600))});
+    if (fg.get("depthAware"))           kvs.push_back({"DepthAwareMfg", fg.getInt("depthAware", 0) ? "1" : "0"});
+    if (fg.get("fgGuard"))              kvs.push_back({"FgGuardMfg", fg.getInt("fgGuard", 0) ? "1" : "0"});
+    if (fg.get("antiGhostMfg"))         kvs.push_back({"AntiGhostMfg", fg.getInt("antiGhostMfg", 0) ? "1" : "0"});
+    else if (fg.get("antiGhost"))       kvs.push_back({"AntiGhostMfg", fg.getInt("antiGhost", 0) ? "1" : "0"});
+    if (fg.get("highPrioPresentQueue")) kvs.push_back({"HighPriorityPresentQueue", fg.getInt("highPrioPresentQueue", 1) ? "1" : "0"});
+    if (fg.get("tearFree"))             kvs.push_back({"TearFree", fg.getInt("tearFree", 0) ? "1" : "0"});
+    if (fg.get("theme"))                kvs.push_back({"OverlayTheme", normalizeThemeName(fg.getStr("theme", "vice"))});
+    if (fg.get("rdna2Int8"))            kvs.push_back({"RDNA2Int8", std::to_string(std::clamp(fg.getInt("rdna2Int8", 3), 0, 3))});
+    if (fg.get("neuralScale")) {
+        int ns = fg.getInt("neuralScale", 0);
+        if (ns != 50 && ns != 75 && ns != 100) ns = 0;
+        kvs.push_back({"NeuralScale", std::to_string(ns)});
+    }
+    if (fg.get("telemetry"))            kvs.push_back({"Telemetry", fg.getInt("telemetry", 1) ? "1" : "0"});
+    if (fg.get("blockInput"))           kvs.push_back({"BlockInputInMenu", fg.getInt("blockInput", 1) ? "1" : "0"});
+    if (fg.get("disableHudless"))       kvs.push_back({"DisableHudless", std::to_string(std::clamp(fg.getInt("disableHudless", 0), 0, 2))});
+    if (fg.get("menuKey"))              kvs.push_back({"MenuKey", fg.getStr("menuKey", "Home")});
+    if (fg.get("fpsCounter"))           kvs.push_back({"FpsCounter", fg.getInt("fpsCounter", 0) ? "1" : "0"});
+    if (fg.get("fpsCounterKey"))        kvs.push_back({"FpsCounterKey", fg.getStr("fpsCounterKey", "PageUp")});
+    return kvs;
+}
+
+static std::vector<std::pair<std::string, std::string>> buildSrIniKvs(const jmini::Value& sr) {
+    std::vector<std::pair<std::string, std::string>> kvs;
+    if (sr.get("mode"))      kvs.push_back({"Mode", scanner::normalizeSrMode(sr.getStr("mode", "FSR4+"))});
+    if (sr.get("sharpness")) kvs.push_back({"Sharpness", scanner::normalizeSrSharpness(sr.getStr("sharpness", "Auto"))});
+    return kvs;
 }
 
 static jmini::Value defaultSettings() {
@@ -249,14 +362,6 @@ static void loadSettings() {
     {
         std::lock_guard<std::mutex> lk(g_app.mtx);
         g_app.settings = std::move(def);
-    }
-    // Reconcile with shared theme_sync.ini on startup
-    if (GetFileAttributesW(g_app.themeSyncPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        pollThemeSyncFromDisk();
-    } else {
-        std::lock_guard<std::mutex> lk(g_app.mtx);
-        writeThemeSyncIniLocked(g_app.settings.getBool("syncThemeWithOverlay", true),
-                                g_app.settings.getStr("theme", "vice"), true);
     }
 }
 
@@ -935,6 +1040,25 @@ static void handleClient(SOCKET sock) {
                 } else allOk = false;
             }
             refreshSingleGame(g.id);
+            if (wantFg && allOk) {
+                std::string syncTheme;
+                bool syncOn = false;
+                {
+                    std::lock_guard<std::mutex> lk(g_app.mtx);
+                    syncOn = g_app.settings.getBool("syncThemeWithOverlay", true);
+                    syncTheme = normalizeThemeName(g_app.settings.getStr("theme", "vice"));
+                }
+                if (syncOn) {
+                    std::wstring iniP = targetDir + L"\\rdna3_mlfg.ini";
+                    if (GetFileAttributesW(iniP.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                        normalizeThemeName(wutil::readIniValue(iniP, "Settings", "OverlayTheme", "vice")) != syncTheme) {
+                        std::string terr;
+                        if (writeIniBatchSafe(iniP, "Settings", {{"OverlayTheme", syncTheme}}, terr)) {
+                            refreshSingleGame(g.id);
+                        }
+                    }
+                }
+            }
             job->log(allOk ? "[DONE] Completed cleanly!" : "[FAILED] Check log details above.");
             job->finish(allOk, allOk ? 0 : 1);
         }).detach();
@@ -1108,35 +1232,7 @@ static void handleClient(SOCKET sock) {
         std::string saveErr;
         if (auto* fg = reqJ.get("fg"); fg && fg->isObj()) {
             std::wstring p = dllDir + L"\\rdna3_mlfg.ini";
-            std::vector<std::pair<std::string, std::string>> kvs;
-            kvs.push_back({"ConfigVersion", "158"});
-            if (fg->get("mode")) {
-                std::string m = wutil::trim(fg->getStr("mode"));
-                std::string ml = wutil::toLower(m);
-                if (ml == "auto" || ml == "dfg" || ml == "0") m = "DFG";
-                kvs.push_back({"FrameGenMode", m});
-            }
-            if (fg->get("multiplier"))     kvs.push_back({"FrameGenMultiplier", std::to_string(std::clamp(fg->getInt("multiplier", 4), 2, 6))});
-            if (fg->get("vrrMode"))        kvs.push_back({"AutoVrrCap", std::to_string(std::clamp(fg->getInt("vrrMode", 1), 0, 2))});
-            if (fg->get("manualHz"))       kvs.push_back({"ManualVrrHz", std::to_string(std::clamp(fg->getInt("manualHz", 144), 30, 600))});
-            if (fg->get("dfgAuto"))        kvs.push_back({"DfgAuto", fg->getInt("dfgAuto", 1) ? "1" : "0"});
-            if (fg->get("dfgTarget"))      kvs.push_back({"DfgTargetFps", std::to_string(std::clamp(fg->getInt("dfgTarget", 180), 40, 600))});
-            if (fg->get("depthAware"))     kvs.push_back({"DepthAwareMfg", fg->getInt("depthAware", 0) ? "1" : "0"});
-            if (fg->get("fgGuard"))        kvs.push_back({"FgGuardMfg", fg->getInt("fgGuard", 0) ? "1" : "0"});
-            if (fg->get("tearFree"))       kvs.push_back({"TearFree", fg->getInt("tearFree", 0) ? "1" : "0"});
-            if (fg->get("theme"))          kvs.push_back({"OverlayTheme", fg->getStr("theme")});
-            if (fg->get("rdna2Int8"))      kvs.push_back({"RDNA2Int8", std::to_string(std::clamp(fg->getInt("rdna2Int8", 3), 0, 3))});
-            if (fg->get("neuralScale")) {
-                int ns = fg->getInt("neuralScale", 0);
-                if (ns != 50 && ns != 75 && ns != 100) ns = 0;
-                kvs.push_back({"NeuralScale", std::to_string(ns)});
-            }
-            if (fg->get("telemetry"))      kvs.push_back({"Telemetry", fg->getInt("telemetry", 1) ? "1" : "0"});
-            if (fg->get("blockInput"))     kvs.push_back({"BlockInputInMenu", fg->getInt("blockInput", 1) ? "1" : "0"});
-            if (fg->get("disableHudless")) kvs.push_back({"DisableHudless", std::to_string(std::clamp(fg->getInt("disableHudless", 0), 0, 2))});
-            if (fg->get("menuKey"))        kvs.push_back({"MenuKey", fg->getStr("menuKey", "Home")});
-            if (fg->get("fpsCounter"))     kvs.push_back({"FpsCounter", fg->getInt("fpsCounter", 0) ? "1" : "0"});
-            if (fg->get("fpsCounterKey"))  kvs.push_back({"FpsCounterKey", fg->getStr("fpsCounterKey", "PageUp")});
+            auto kvs = buildFgIniKvs(*fg);
             if (!writeIniBatchSafe(p, "Settings", kvs, saveErr)) {
                 jmini::Value e = jmini::Value::makeObj();
                 e["error"] = jmini::Value::makeStr(saveErr);
@@ -1147,9 +1243,7 @@ static void handleClient(SOCKET sock) {
         }
         if (auto* sr = reqJ.get("sr"); sr && sr->isObj()) {
             std::wstring p = dllDir + L"\\noexcuse_sr.ini";
-            std::vector<std::pair<std::string, std::string>> kvs;
-            if (sr->get("mode"))      kvs.push_back({"Mode", sr->getStr("mode")});
-            if (sr->get("sharpness")) kvs.push_back({"Sharpness", sr->getStr("sharpness")});
+            auto kvs = buildSrIniKvs(*sr);
             if (!writeIniBatchSafe(p, "NoExcuseSR", kvs, saveErr)) {
                 jmini::Value e = jmini::Value::makeObj();
                 e["error"] = jmini::Value::makeStr(saveErr);
@@ -1164,29 +1258,53 @@ static void handleClient(SOCKET sock) {
     }
 
     if (method == "POST" && path == "/api/game/launch") {
+        static constexpr uint64_t kLaunchCooldownMs = 3500ULL;
         jmini::Value reqJ; jmini::parse(body, reqJ);
         std::string gid = reqJ.getStr("gameId");
         scanner::GameEntry g; bool found = false;
+        bool deduplicated = false;
+        uint64_t remainingMs = 0;
         std::string customExe, launchArgs;
         {
             std::lock_guard<std::mutex> lk(g_app.mtx);
             for (const auto& x : g_app.games) if (x.id == gid) { g = x; found = true; break; }
             if (found) {
-                if (!g_app.settings.get("gameOverrides") || !g_app.settings["gameOverrides"].isObj()) {
-                    g_app.settings["gameOverrides"] = jmini::Value::makeObj();
+                uint64_t nowTick = GetTickCount64();
+                auto it = g_app.lastLaunchTickByGame.find(gid);
+                if (it != g_app.lastLaunchTickByGame.end() && (nowTick - it->second) < kLaunchCooldownMs) {
+                    deduplicated = true;
+                    remainingMs = kLaunchCooldownMs - (nowTick - it->second);
+                } else {
+                    g_app.lastLaunchTickByGame[gid] = nowTick;
+                    if (!g_app.settings.get("gameOverrides") || !g_app.settings["gameOverrides"].isObj()) {
+                        g_app.settings["gameOverrides"] = jmini::Value::makeObj();
+                    }
+                    auto& ov = g_app.settings["gameOverrides"][gid];
+                    if (!ov.isObj()) ov = jmini::Value::makeObj();
+                    customExe  = ov.getStr("customExe");
+                    launchArgs = ov.getStr("launchArgs");
+                    ov["lastPlayed"] = jmini::Value::makeNum((double)time(nullptr));
+                    saveSettingsLocked();
                 }
-                auto& ov = g_app.settings["gameOverrides"][gid];
-                if (!ov.isObj()) ov = jmini::Value::makeObj();
-                customExe  = ov.getStr("customExe");
-                launchArgs = ov.getStr("launchArgs");
-                ov["lastPlayed"] = jmini::Value::makeNum((double)time(nullptr));
-                saveSettingsLocked();
             }
         }
         if (!found) {
             jmini::Value e = jmini::Value::makeObj(); e["error"] = jmini::Value::makeStr("Game not found");
             sendJson(sock, 404, e); closesocket(sock); return;
         }
+        if (deduplicated) {
+            appLog("[DEBOUNCE] Ignored duplicate launch for " + g.name + " (cooldown " + std::to_string(remainingMs) + "ms remaining)");
+            jmini::Value ok = jmini::Value::makeObj();
+            ok["ok"] = jmini::Value::makeBool(true);
+            ok["deduplicated"] = jmini::Value::makeBool(true);
+            ok["cooldownRemainingMs"] = jmini::Value::makeInt((int)remainingMs);
+            sendJson(sock, 200, ok);
+            closesocket(sock); return;
+        }
+        auto clearLaunchCooldown = [&]() {
+            std::lock_guard<std::mutex> lk(g_app.mtx);
+            g_app.lastLaunchTickByGame.erase(gid);
+        };
         std::wstring argsW = wutil::utf8ToWide(launchArgs);
         HINSTANCE shRes = nullptr;
         std::string launchedDesc;
@@ -1205,6 +1323,7 @@ static void handleClient(SOCKET sock) {
             shRes = ShellExecuteW(nullptr, L"open", exe.c_str(), argsW.empty() ? nullptr : argsW.c_str(), wd.c_str(), SW_SHOWNORMAL);
             launchedDesc = "EXE (" + g.exePath + ")";
         } else {
+            clearLaunchCooldown();
             appLog("[WARN] Launch skipped (no EXE found) for " + g.name + " | root=" + g.rootDir);
             jmini::Value e = jmini::Value::makeObj();
             e["error"] = jmini::Value::makeStr("No executable found for " + g.name + ". Set a Custom EXE in game settings.");
@@ -1212,6 +1331,7 @@ static void handleClient(SOCKET sock) {
         }
         INT_PTR rc = (INT_PTR)shRes;
         if (rc <= 32) {
+            clearLaunchCooldown();
             appLog("[ERROR] Launch failed (ShellExecute=" + std::to_string((int)rc) + ") for " + g.name + " via " + launchedDesc);
             jmini::Value e = jmini::Value::makeObj();
             e["error"] = jmini::Value::makeStr("Failed to launch " + g.name + " (Windows error " + std::to_string((int)rc) + ").");
@@ -1252,11 +1372,13 @@ static void handleClient(SOCKET sock) {
             std::string fb = wutil::readTailLines(wutil::getLocalAppData() + L"\\RDNA3-MLFG\\last_run.log", 120);
             if (!fb.empty()) { fgLog = std::move(fb); fgSrc = "%LOCALAPPDATA%\\RDNA3-MLFG\\last_run.log"; }
         }
-        std::string srLog = wutil::readTailLines(wutil::getLocalAppData() + L"\\FSR412_RDNA3_Opt\\fsr412_rdna3_opt.log", 120);
-        std::string srSrc = "%LOCALAPPDATA%\\FSR412_RDNA3_Opt\\fsr412_rdna3_opt.log";
-        if (srLog.empty() && !dllDir.empty()) {
-            std::string fb = wutil::readTailLines(dllDir + L"\\fsr412_rdna3_opt.log", 120);
-            if (!fb.empty()) { srLog = std::move(fb); srSrc = "fsr412_rdna3_opt.log (game dir)"; }
+        std::string srLog, srSrc = "fsr412_rdna3_opt.log (game dir)";
+        if (!dllDir.empty()) {
+            srLog = wutil::readTailLines(dllDir + L"\\fsr412_rdna3_opt.log", 120);
+        }
+        if (srLog.empty()) {
+            std::string fb = wutil::readTailLines(wutil::getLocalAppData() + L"\\FSR412_RDNA3_Opt\\fsr412_rdna3_opt.log", 120);
+            if (!fb.empty()) { srLog = std::move(fb); srSrc = "%LOCALAPPDATA%\\FSR412_RDNA3_Opt\\fsr412_rdna3_opt.log"; }
         }
         jmini::Value o = jmini::Value::makeObj();
         o["fgLog"]       = jmini::Value::makeStr(fgLog);
@@ -1388,7 +1510,7 @@ static void handleClient(SOCKET sock) {
                                          fs::path(setupPath).parent_path().wstring().c_str(), SW_SHOWNORMAL);
             if ((intptr_t)hi > 32) {
                 job->finish(true, 0);
-                Sleep(1200);
+                appLog("Self-update installer started; signaling immediate graceful exit.");
                 g_app.quitFlag.store(true);
             } else {
                 job->log("[ERROR] Failed to launch setup executable.");
@@ -1443,7 +1565,44 @@ static void handleClient(SOCKET sock) {
                     }
                 }
             }
-            appLog("Cleared old cached packages.");
+            // Also prune old cached launcher setup versions (keep latest tag only)
+            {
+                std::wstring lnDir = g_app.packagesDir + L"\\launcher";
+                if (fs::exists(lnDir, ec) && fs::is_directory(lnDir, ec)) {
+                    std::string bestLnTag;
+                    std::string bestLnTagAny;
+                    for (const auto& e : fs::directory_iterator(lnDir, fs::directory_options::skip_permission_denied, ec)) {
+                        if (ec) { ec.clear(); continue; }
+                        if (!e.is_directory(ec)) continue;
+                        std::string tag = wutil::wideToUtf8(e.path().filename().wstring());
+                        if (bestLnTagAny.empty() || wutil::compareSemVer(tag, bestLnTagAny) > 0) {
+                            bestLnTagAny = tag;
+                        }
+                        bool hasExe = false;
+                        std::error_code ec2;
+                        for (const auto& f : fs::directory_iterator(e.path(), fs::directory_options::skip_permission_denied, ec2)) {
+                            if (ec2) { ec2.clear(); continue; }
+                            if (f.is_regular_file(ec2) && wutil::toLowerW(f.path().extension().wstring()) == L".exe") {
+                                hasExe = true;
+                                break;
+                            }
+                        }
+                        if (hasExe && (bestLnTag.empty() || wutil::compareSemVer(tag, bestLnTag) > 0)) {
+                            bestLnTag = tag;
+                        }
+                    }
+                    if (bestLnTag.empty()) bestLnTag = bestLnTagAny;
+                    for (const auto& e : fs::directory_iterator(lnDir, fs::directory_options::skip_permission_denied, ec)) {
+                        if (ec) { ec.clear(); continue; }
+                        if (!e.is_directory(ec)) continue;
+                        std::string tag = wutil::wideToUtf8(e.path().filename().wstring());
+                        if (!bestLnTag.empty() && tag != bestLnTag && !wutil::isExcludedPath(e.path().wstring())) {
+                            fs::remove_all(e.path(), ec);
+                        }
+                    }
+                }
+            }
+            appLog("Cleared old cached packages (fg/sr/launcher).");
         } else if (target == "packages_all") {
             if (!wutil::isExcludedPath(g_app.packagesDir)) {
                 fs::remove_all(g_app.packagesDir, ec);
@@ -1451,6 +1610,7 @@ static void handleClient(SOCKET sock) {
                 std::lock_guard<std::mutex> lk(g_app.mtx);
                 g_app.relFg.isCached = false; g_app.relFg.cachedPath.clear();
                 g_app.relSr.isCached = false; g_app.relSr.cachedPath.clear();
+                g_app.relLauncher.isCached = false; g_app.relLauncher.cachedPath.clear();
             }
             appLog("Cleared all cached packages.");
         } else if (target == "fg_cache") {
@@ -1644,21 +1804,18 @@ static void handleClient(SOCKET sock) {
             bool didAny = false;
             std::string errMsg;
             if ((g.fgInstalled || !filterGid.empty()) && defFg.isObj() && !defFg.obj.empty()) {
-                std::vector<std::pair<std::string, std::string>> kvs = { {"ConfigVersion", "158"} };
-                if (defFg.get("mode"))      kvs.push_back({"FrameGenMode", defFg.getStr("mode", "DFG")});
-                if (defFg.get("vrrMode"))   kvs.push_back({"AutoVrrCap", std::to_string(defFg.getInt("vrrMode", 1))});
-                if (defFg.get("theme"))     kvs.push_back({"OverlayTheme", defFg.getStr("theme", "vice")});
-                if (defFg.get("rdna2Int8")) kvs.push_back({"RDNA2Int8", std::to_string(defFg.getInt("rdna2Int8", 3))});
-                if (defFg.get("neuralScale")) kvs.push_back({"NeuralScale", std::to_string(defFg.getInt("neuralScale", 0))});
-                if (writeIniBatchSafe(dDir + L"\\rdna3_mlfg.ini", "Settings", kvs, errMsg)) didAny = true;
-                else errs.push(jmini::Value::makeStr(g.name + " (FG): " + errMsg));
+                auto kvs = buildFgIniKvs(defFg);
+                if (kvs.size() > 1) {
+                    if (writeIniBatchSafe(dDir + L"\\rdna3_mlfg.ini", "Settings", kvs, errMsg)) didAny = true;
+                    else errs.push(jmini::Value::makeStr(g.name + " (FG): " + errMsg));
+                }
             }
             if ((g.srInstalled || !filterGid.empty()) && defSr.isObj() && !defSr.obj.empty()) {
-                std::vector<std::pair<std::string, std::string>> kvs;
-                if (defSr.get("mode"))      kvs.push_back({"Mode", defSr.getStr("mode", "FSR4+")});
-                if (defSr.get("sharpness")) kvs.push_back({"Sharpness", defSr.getStr("sharpness", "Auto")});
-                if (writeIniBatchSafe(dDir + L"\\noexcuse_sr.ini", "NoExcuseSR", kvs, errMsg)) didAny = true;
-                else errs.push(jmini::Value::makeStr(g.name + " (SR): " + errMsg));
+                auto kvs = buildSrIniKvs(defSr);
+                if (!kvs.empty()) {
+                    if (writeIniBatchSafe(dDir + L"\\noexcuse_sr.ini", "NoExcuseSR", kvs, errMsg)) didAny = true;
+                    else errs.push(jmini::Value::makeStr(g.name + " (SR): " + errMsg));
+                }
             }
             if (didAny) { ++applied; refreshSingleGame(g.id); }
         }
@@ -1817,8 +1974,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     loadSettings();
     appLog(std::string("Starting NoExcuse Launcher v") + LAUNCHER_VERSION + (g_app.headlessMode.load() ? " [headless]" : "") + " | " + g_app.windowsVersion + " | GPU: " + g_app.gpuName);
 
-    // Fast startup scan + background GitHub update check (+ optional auto-download)
+    // Fast startup scan, then reconcile theme_sync.ini now that g_app.games is populated
     rescanGames();
+    reconcileThemeSyncOnStartup();
     bool autoCheck = true, autoDownload = false;
     {
         std::lock_guard<std::mutex> lk(g_app.mtx);

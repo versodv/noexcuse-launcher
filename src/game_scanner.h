@@ -203,6 +203,35 @@ inline std::string findBestGameExe(const std::wstring& rootDir, const std::wstri
     return wutil::wideToUtf8(exe);
 }
 
+inline std::string normalizeSrMode(const std::string& raw) {
+    std::string s = wutil::toLower(wutil::trim(raw));
+    if (s == "fsr4- lite" || s == "fsr4-lite" || s == "fsr4lite" || s == "lite" || s == "2") {
+        return "FSR4- Lite";
+    }
+    if (s == "fsr4-" || s == "turbo" || s == "1") {
+        return "FSR4-";
+    }
+    return "FSR4+";
+}
+
+inline std::string normalizeSrSharpness(const std::string& raw) {
+    std::string s = wutil::trim(raw);
+    std::string sl = wutil::toLower(s);
+    if (s.empty() || sl == "auto" || sl == "-1") return "Auto";
+    if (sl == "off" || sl == "disabled" || sl == "0" || sl == "0.0" || sl == "0.00") return "0.00";
+    for (char& c : s) if (c == ',') c = '.';
+    char* endPtr = nullptr;
+    double v = strtod(s.c_str(), &endPtr);
+    if (endPtr == s.c_str() || v < 0.0) return "Auto";
+    bool hasDot = (s.find('.') != std::string::npos);
+    double norm = (hasDot && v <= 1.0) ? v : (v / 100.0);
+    if (norm <= 0.0) return "0.00";
+    if (norm > 1.0) norm = 1.0;
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%.2f", norm);
+    return buf;
+}
+
 inline void loadGameConfigs(GameEntry& g) {
     std::wstring dir = wutil::utf8ToWide(g.dllDir);
     std::wstring fgIni = dir + L"\\rdna3_mlfg.ini";
@@ -241,22 +270,24 @@ inline void loadGameConfigs(GameEntry& g) {
     g.fgConfig["manualHz"]      = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "ManualVrrHz", "144").c_str()));
     g.fgConfig["dfgAuto"]       = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "DfgAuto", "1").c_str()));
     g.fgConfig["dfgTarget"]     = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "DfgTargetFps", "180").c_str()));
-    g.fgConfig["depthAware"]    = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "DepthAwareMfg", "0").c_str()));
-    g.fgConfig["fgGuard"]       = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "FgGuardMfg", "0").c_str()));
-    g.fgConfig["tearFree"]      = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "TearFree", "0").c_str()));
-    g.fgConfig["theme"]         = jmini::Value::makeStr(wutil::readIniValue(fgIni, "Settings", "OverlayTheme", "vice"));
-    g.fgConfig["rdna2Int8"]     = jmini::Value::makeInt(i8Mode);
-    g.fgConfig["neuralScale"]   = jmini::Value::makeInt(neuralScale);
-    g.fgConfig["telemetry"]     = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "Telemetry", "1").c_str()));
-    g.fgConfig["blockInput"]    = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "BlockInputInMenu", "1").c_str()));
-    g.fgConfig["disableHudless"]= jmini::Value::makeInt(hudMode);
-    g.fgConfig["menuKey"]       = jmini::Value::makeStr(wutil::readIniValue(fgIni, "Settings", "MenuKey", "Home"));
-    g.fgConfig["fpsCounter"]    = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "FpsCounter", "0").c_str()));
-    g.fgConfig["fpsCounterKey"] = jmini::Value::makeStr(wutil::readIniValue(fgIni, "Settings", "FpsCounterKey", "PageUp"));
+    g.fgConfig["depthAware"]          = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "DepthAwareMfg", "0").c_str()) ? 1 : 0);
+    g.fgConfig["fgGuard"]             = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "FgGuardMfg", "0").c_str()) ? 1 : 0);
+    g.fgConfig["antiGhostMfg"]        = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "AntiGhostMfg", "0").c_str()) ? 1 : 0);
+    g.fgConfig["highPrioPresentQueue"]= jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "HighPriorityPresentQueue", "1").c_str()) ? 1 : 0);
+    g.fgConfig["tearFree"]            = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "TearFree", "0").c_str()) ? 1 : 0);
+    g.fgConfig["theme"]               = jmini::Value::makeStr(wutil::readIniValue(fgIni, "Settings", "OverlayTheme", "vice"));
+    g.fgConfig["rdna2Int8"]           = jmini::Value::makeInt(i8Mode);
+    g.fgConfig["neuralScale"]         = jmini::Value::makeInt(neuralScale);
+    g.fgConfig["telemetry"]           = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "Telemetry", "1").c_str()) ? 1 : 0);
+    g.fgConfig["blockInput"]          = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "BlockInputInMenu", "1").c_str()) ? 1 : 0);
+    g.fgConfig["disableHudless"]      = jmini::Value::makeInt(hudMode);
+    g.fgConfig["menuKey"]             = jmini::Value::makeStr(wutil::readIniValue(fgIni, "Settings", "MenuKey", "Home"));
+    g.fgConfig["fpsCounter"]          = jmini::Value::makeInt(atoi(wutil::readIniValue(fgIni, "Settings", "FpsCounter", "0").c_str()) ? 1 : 0);
+    g.fgConfig["fpsCounterKey"]       = jmini::Value::makeStr(wutil::readIniValue(fgIni, "Settings", "FpsCounterKey", "PageUp"));
 
     g.srConfig = jmini::Value::makeObj();
-    g.srConfig["mode"]      = jmini::Value::makeStr(wutil::readIniValue(srIni, "NoExcuseSR", "Mode", "FSR4+"));
-    g.srConfig["sharpness"] = jmini::Value::makeStr(wutil::readIniValue(srIni, "NoExcuseSR", "Sharpness", "Auto"));
+    g.srConfig["mode"]      = jmini::Value::makeStr(normalizeSrMode(wutil::readIniValue(srIni, "NoExcuseSR", "Mode", "FSR4+")));
+    g.srConfig["sharpness"] = jmini::Value::makeStr(normalizeSrSharpness(wutil::readIniValue(srIni, "NoExcuseSR", "Sharpness", "Auto")));
 }
 
 inline void scanAntiCheatArtifacts(GameEntry& g) {
@@ -369,7 +400,7 @@ inline void scanAntiCheatArtifacts(GameEntry& g) {
                            (dllNorm == rootNorm ||
                             (dllNorm.size() > rootNorm.size() &&
                              dllNorm.compare(0, rootNorm.size(), rootNorm) == 0 &&
-                             dllNorm[rootNorm.size()] == L'/')));
+                             (rootNorm.back() == L'\\' || dllNorm[rootNorm.size()] == L'\\'))));
         if (!insideRoot) {
             scanBfs(wutil::utf8ToWide(g.dllDir), 1);
         }

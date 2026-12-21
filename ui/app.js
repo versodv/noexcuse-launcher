@@ -78,7 +78,15 @@
       acModalDesc: "Bu oyun klasöründe aşağıdaki anti-cheat izleri tespit edildi. Çevrimiçi/çok oyunculu oyunlarda kurulum hesabınızın yasaklanmasına neden olabilir. Yalnızca çevrimdışı/tek oyunculu kullanacağınızdan eminseniz devam edin.",
       acModalAck: "Riski anlıyorum; bu oyunu yalnızca çevrimdışı/tek oyunculu modda kullanacağım ve kurulum sorumluluğunu kabul ediyorum.",
       acCancel: "İptal",
-      acProceed: "Riski Kabul Et ve Kur"
+      acProceed: "Riski Kabul Et ve Kur",
+      installedPrefix: "Kurulu: v",
+      serverDisconnected: "Sunucu bağlantısı koptu — NoExcuse Launcher'ı yeniden açın.",
+      settingsConnLost: "Bağlantı kesildi — ayarlar kaydedilemedi, NoExcuse Launcher'ı yeniden açın.",
+      btnLaunching: "Başlatılıyor...",
+      launchStarted: "Başlatılıyor: ",
+      launchCooldown: "Oyun zaten başlatılıyor — lütfen bekleyin...",
+      fgAntiGhost: "Anti-Ghosting (Hayalet Önleme 3×–6×)",
+      fgHighPrioPresent: "Yüksek Öncelikli Present Kuyruğu"
     },
     en: {
       navLibrary: "Library", navUpdates: "Updates", navCustomize: "Customize", navFolders: "Folders", navSystem: "System",
@@ -133,7 +141,15 @@
       acModalDesc: "The following anti-cheat artifacts were detected in this game folder. Installing into online/multiplayer games can result in a permanent account ban. Proceed only if you intend to play strictly offline/single-player.",
       acModalAck: "I understand the ban risk; I will only use this in offline/single-player mode and accept responsibility for installing.",
       acCancel: "Cancel",
-      acProceed: "Accept Risk & Install"
+      acProceed: "Accept Risk & Install",
+      installedPrefix: "Installed: v",
+      serverDisconnected: "Server connection lost — please reopen NoExcuse Launcher.",
+      settingsConnLost: "Connection lost — settings could not be saved, please reopen NoExcuse Launcher.",
+      btnLaunching: "Launching...",
+      launchStarted: "Launching ",
+      launchCooldown: "Already launching — please wait...",
+      fgAntiGhost: "Anti-Ghosting (3×–6×)",
+      fgHighPrioPresent: "High-Priority Present Queue"
     }
   };
 
@@ -152,6 +168,31 @@
     if (k === "oled") return "minimal";
     return THEMES.some((x) => x.id === k) ? k : "vice";
   };
+  const normalizeSrMode = (raw) => {
+    const k = String(raw || "FSR4+").trim().toLowerCase();
+    if (k === "fsr4- lite" || k === "fsr4-lite" || k === "fsr4lite" || k === "lite" || k === "2") return "FSR4- Lite";
+    if (k === "fsr4-" || k === "turbo" || k === "1") return "FSR4-";
+    return "FSR4+";
+  };
+  const parseSrSharpness = (raw) => {
+    const s = String(raw ?? "Auto").trim();
+    const sl = s.toLowerCase();
+    if (!s || sl === "auto" || sl === "-1") return { mode: "Auto", pct: 40 };
+    if (sl === "off" || sl === "disabled" || sl === "0" || sl === "0.0" || sl === "0.00") return { mode: "Off", pct: 0 };
+    const norm = s.replace(",", ".");
+    const num = parseFloat(norm);
+    if (!Number.isFinite(num) || num < 0) return { mode: "Auto", pct: 40 };
+    if (num === 0) return { mode: "Off", pct: 0 };
+    const pct = (norm.includes(".") && num <= 1.0) ? Math.round(num * 100) : Math.round(num);
+    return { mode: "Custom", pct: Math.max(10, Math.min(100, pct)) };
+  };
+  const normalizeDefSrSharp = (raw) => {
+    const p = parseSrSharpness(raw);
+    if (p.mode === "Auto") return "Auto";
+    if (p.mode === "Off") return "0.00";
+    const f = (p.pct / 100).toFixed(2);
+    return ["0.30", "0.50", "0.70"].includes(f) ? f : "Auto";
+  };
 
   let state = null;
   let activeView = "library";
@@ -165,6 +206,8 @@
   let coverPollTimer = null;
   let settingsSeq = 0;
   let offlineWarned = false;
+  const LAUNCH_COOLDOWN_MS = 3500;
+  const launchCooldownUntil = new Map();
 
   const $ = (s) => document.querySelector(s);
   const t = (k) => (I18N[state?.settings?.language || "en"]?.[k]) || I18N.en[k] || k;
@@ -200,6 +243,54 @@
     el.classList.remove("hidden");
     clearTimeout(showToast._t);
     showToast._t = setTimeout(() => el.classList.add("hidden"), 2500);
+  }
+
+  function isGameLaunching(gameId) {
+    return Date.now() < (launchCooldownUntil.get(gameId) || 0);
+  }
+
+  function syncLaunchButtons(gameId) {
+    const busy = isGameLaunching(gameId);
+    const label = busy ? t("btnLaunching") : t("btnLaunch");
+    const heroBtn = $("#heroPlayBtn");
+    if (heroBtn && heroBtn.dataset.gameId === gameId) {
+      heroBtn.disabled = busy;
+      heroBtn.textContent = label;
+    }
+    const drwBtn = $("#btnDrwLaunch");
+    if (drwBtn && drwBtn.dataset.gameId === gameId) {
+      drwBtn.disabled = busy;
+      drwBtn.textContent = label;
+    }
+  }
+
+  async function launchGame(game) {
+    if (!game) return;
+    if (isGameLaunching(game.id)) {
+      showToast(t("launchCooldown"));
+      return;
+    }
+    launchCooldownUntil.set(game.id, Date.now() + LAUNCH_COOLDOWN_MS);
+    syncLaunchButtons(game.id);
+    const timer = setTimeout(() => {
+      if (!isGameLaunching(game.id)) {
+        launchCooldownUntil.delete(game.id);
+        syncLaunchButtons(game.id);
+      }
+    }, LAUNCH_COOLDOWN_MS + 50);
+    try {
+      const res = await API("/api/game/launch", { method: "POST", body: JSON.stringify({ gameId: game.id }) });
+      if (res?.deduplicated) {
+        showToast(t("launchCooldown"));
+      } else {
+        showToast(t("launchStarted") + displayName(game));
+      }
+    } catch (err) {
+      clearTimeout(timer);
+      launchCooldownUntil.delete(game.id);
+      syncLaunchButtons(game.id);
+      showToast(err?.message || "Error");
+    }
   }
 
   function applySettingsVisual() {
@@ -320,19 +411,17 @@
         FG: ${game.fgInstalled ? "v" + escapeHtml(game.fgVersion) + (game.fgUpdateAvail ? " ↑" : "") : t("notInstalled")}
       </span>
       <span class="badge ${game.srInstalled ? (game.srUpdateAvail ? "warn" : "cyan") : ""}">
-        SR: ${game.srInstalled ? "v" + escapeHtml(game.srVersion) + (game.srUpdateAvail ? " ↑" : "") : t("notInstalled")}
+        SR: ${game.srInstalled ? "v" + escapeHtml(game.srVersion) + (game.srConfig?.mode ? " · " + escapeHtml(normalizeSrMode(game.srConfig.mode)) : "") + (game.srUpdateAvail ? " ↑" : "") : t("notInstalled")}
       </span>
     `;
     const hasUpd = game.fgUpdateAvail || game.srUpdateAvail;
+    const launching = isGameLaunching(game.id);
     $("#heroActions").innerHTML = `
-      <button class="btn btn-accent" id="heroPlayBtn">${t("btnLaunch")}</button>
+      <button class="btn btn-accent" id="heroPlayBtn" data-game-id="${escapeHtml(game.id)}" ${launching ? "disabled" : ""}>${launching ? t("btnLaunching") : t("btnLaunch")}</button>
       <button class="btn btn-primary" id="heroManageBtn">${hasUpd ? t("btnUpdate") : t("btnManage")}</button>
       <button class="btn btn-ghost" id="heroFolderBtn">${t("btnOpenFolder")}</button>
     `;
-    $("#heroPlayBtn").onclick = async () => {
-      try { await API("/api/game/launch", { method: "POST", body: JSON.stringify({ gameId: game.id }) }); }
-      catch (err) { showToast(err?.message || "Error"); }
-    };
+    $("#heroPlayBtn").onclick = () => launchGame(game);
     $("#heroManageBtn").onclick = () => openDrawer(game.id, "install");
     $("#heroFolderBtn").onclick = async () => {
       try { await API("/api/game/open-folder", { method: "POST", body: JSON.stringify({ gameId: game.id }) }); }
@@ -575,7 +664,7 @@
             <input type="checkbox" id="chkFg" ${g.hasFgDll || g.hasMonoDll || g.hasLoaderDll || !g.hasSrDll ? "checked" : ""} />
             <div>
               <strong>NoExcuse-FG (2×–6× MLFG)</strong>
-              <small>${g.fgInstalled ? "Kurulu: v" + g.fgVersion : t("notInstalled")} ${lFg ? "· GitHub: " + lFg : ""}</small>
+              <small>${g.fgInstalled ? t("installedPrefix") + escapeHtml(g.fgVersion) : t("notInstalled")} ${lFg ? "· GitHub: " + escapeHtml(lFg) : ""}</small>
             </div>
           </label>
           <span class="badge ${g.fgUpdateAvail ? "warn" : (g.fgInstalled ? "ok" : "")}">${g.fgUpdateAvail ? "↑" : (g.fgInstalled ? "✓" : "—")}</span>
@@ -585,8 +674,8 @@
           <label>
             <input type="checkbox" id="chkSr" ${g.hasSrDll || g.hasMonoDll ? "checked" : ""} />
             <div>
-              <strong>NoExcuse-SR (FSR4+ / FSR4- + RCAS)</strong>
-              <small>${g.srInstalled ? "Kurulu: v" + g.srVersion : t("notInstalled")} ${lSr ? "· GitHub: " + lSr : ""}</small>
+              <strong>NoExcuse-SR (FSR4+ / FSR4- / FSR4- Lite + RCAS)</strong>
+              <small>${g.srInstalled ? t("installedPrefix") + escapeHtml(g.srVersion) : t("notInstalled")} ${lSr ? "· GitHub: " + escapeHtml(lSr) : ""}</small>
             </div>
           </label>
           <span class="badge ${g.srUpdateAvail ? "warn" : (g.srInstalled ? "ok" : "")}">${g.srUpdateAvail ? "↑" : (g.srInstalled ? "✓" : "—")}</span>
@@ -597,7 +686,7 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn btn-ghost btn-sm" id="btnDrwCover">${t("btnCustomCover")}</button>
           <button class="btn btn-ghost btn-sm" id="btnDrwOpen">${t("btnOpenFolder")}</button>
-          <button class="btn btn-primary btn-sm" id="btnDrwLaunch">${t("btnLaunch")}</button>
+          <button class="btn btn-primary btn-sm" id="btnDrwLaunch" data-game-id="${escapeHtml(g.id)}" ${isGameLaunching(g.id) ? "disabled" : ""}>${isGameLaunching(g.id) ? t("btnLaunching") : t("btnLaunch")}</button>
         </div>
 
         ${(g.fgInstalled || g.srInstalled) ? `<button class="btn btn-danger btn-sm" id="btnDoUninstall" style="margin-top:auto">${t("btnUninstall")}</button>` : ""}
@@ -638,10 +727,7 @@
         try { await API("/api/game/open-folder", { method: "POST", body: JSON.stringify({ gameId: g.id }) }); }
         catch (err) { showToast(err?.message || "Error"); }
       };
-      $("#btnDrwLaunch").onclick = async () => {
-        try { await API("/api/game/launch", { method: "POST", body: JSON.stringify({ gameId: g.id }) }); }
-        catch (err) { showToast(err?.message || "Error"); }
-      };
+      $("#btnDrwLaunch").onclick = () => launchGame(g);
       if ($("#btnDoUninstall")) {
         $("#btnDoUninstall").onclick = async () => {
           try {
@@ -733,6 +819,8 @@
         </div>
         <label class="toggle-row"><span>Depth-Aware Occlusion (3×–6×)</span><input type="checkbox" id="fgDepth" ${c.depthAware ? "checked" : ""} /><span class="switch"></span></label>
         <label class="toggle-row"><span>FG Guard (Head/Whip Protection)</span><input type="checkbox" id="fgGuard" ${c.fgGuard ? "checked" : ""} /><span class="switch"></span></label>
+        <label class="toggle-row"><span>${t("fgAntiGhost")}</span><input type="checkbox" id="fgAntiGhost" ${c.antiGhostMfg ? "checked" : ""} /><span class="switch"></span></label>
+        <label class="toggle-row"><span>${t("fgHighPrioPresent")}</span><input type="checkbox" id="fgHighPrioPresent" ${(c.highPrioPresentQueue ?? 1) ? "checked" : ""} /><span class="switch"></span></label>
         <label class="toggle-row"><span>Tear-Free Mailbox</span><input type="checkbox" id="fgTear" ${c.tearFree ? "checked" : ""} /><span class="switch"></span></label>
         <label class="toggle-row"><span>FPS Counter on Launch</span><input type="checkbox" id="fgFpsCounter" ${c.fpsCounter ? "checked" : ""} /><span class="switch"></span></label>
         <label class="toggle-row"><span>Telemetry Overlay</span><input type="checkbox" id="fgTelemetry" ${(c.telemetry ?? 1) ? "checked" : ""} /><span class="switch"></span></label>
@@ -761,6 +849,8 @@
                 fpsCounterKey: $("#fgFpsKey").value,
                 depthAware: $("#fgDepth").checked ? 1 : 0,
                 fgGuard: $("#fgGuard").checked ? 1 : 0,
+                antiGhostMfg: $("#fgAntiGhost").checked ? 1 : 0,
+                highPrioPresentQueue: $("#fgHighPrioPresent").checked ? 1 : 0,
                 tearFree: $("#fgTear").checked ? 1 : 0,
                 fpsCounter: $("#fgFpsCounter").checked ? 1 : 0,
                 telemetry: $("#fgTelemetry").checked ? 1 : 0,
@@ -776,39 +866,43 @@
       };
     } else if (drawerTab === "sr") {
       const c = g.srConfig || {};
-      const sh = c.sharpness || "Auto";
-      const shNum = (sh === "Auto" || sh === "Off") ? (sh === "Off" ? 0 : 40) : parseInt(sh, 10);
+      const curSrMode = normalizeSrMode(c.mode);
+      const parsedSh = parseSrSharpness(c.sharpness);
+      const shVal = parsedSh.mode === "Custom" ? parsedSh.pct : 40;
       body.innerHTML = `
         <div class="field">
           <span>NoExcuse-SR Mode</span>
           <select id="srMode">
-            <option value="FSR4+" ${c.mode !== "FSR4-" ? "selected" : ""}>FSR4+ (RDNA4 FP8 Quality)</option>
-            <option value="FSR4-" ${c.mode === "FSR4-" ? "selected" : ""}>FSR4- (Half-Width Fast)</option>
+            <option value="FSR4+" ${curSrMode === "FSR4+" ? "selected" : ""}>FSR4+ (RDNA4 FP8 Quality)</option>
+            <option value="FSR4-" ${curSrMode === "FSR4-" ? "selected" : ""}>FSR4- (Half-Width Fast)</option>
+            <option value="FSR4- Lite" ${curSrMode === "FSR4- Lite" ? "selected" : ""}>FSR4- Lite (Quarter 2×2 Max Performance)</option>
           </select>
         </div>
         <div class="field">
           <span>Pre-HUD RCAS Sharpness</span>
           <select id="srSharpMode">
-            <option value="Auto" ${sh === "Auto" ? "selected" : ""}>Auto (Game Default)</option>
-            <option value="Off" ${sh === "Off" ? "selected" : ""}>Off (Force Disabled)</option>
-            <option value="Custom" ${sh !== "Auto" && sh !== "Off" ? "selected" : ""}>Custom (%)</option>
+            <option value="Auto" ${parsedSh.mode === "Auto" ? "selected" : ""}>Auto (Game Default)</option>
+            <option value="Off" ${parsedSh.mode === "Off" ? "selected" : ""}>Off (0.00 — Force Disabled)</option>
+            <option value="Custom" ${parsedSh.mode === "Custom" ? "selected" : ""}>Custom (%)</option>
           </select>
         </div>
         <label class="slider-row">
           <span>RCAS %</span>
-          <input type="range" id="srSharpSlider" min="10" max="100" step="10" value="${Math.max(10, shNum || 40)}" />
-          <span class="val" id="srSharpVal">${Math.max(10, shNum || 40)}%</span>
+          <input type="range" id="srSharpSlider" min="10" max="100" step="10" value="${shVal}" />
+          <span class="val" id="srSharpVal">${shVal}%</span>
         </label>
         <button class="btn btn-accent" id="btnSaveSr">${t("btnSave")}</button>
       `;
       $("#srSharpSlider").oninput = (e) => { $("#srSharpVal").textContent = e.target.value + "%"; $("#srSharpMode").value = "Custom"; };
       $("#btnSaveSr").onclick = async () => {
         const sm = $("#srSharpMode").value;
-        const sharpness = sm === "Custom" ? String($("#srSharpSlider").value) : sm;
+        let sharpness = "Auto";
+        if (sm === "Off") sharpness = "0.00";
+        else if (sm === "Custom") sharpness = (parseInt($("#srSharpSlider").value, 10) / 100).toFixed(2);
         try {
           state = await API("/api/game/config", {
             method: "POST",
-            body: JSON.stringify({ gameId: g.id, sr: { mode: $("#srMode").value, sharpness } })
+            body: JSON.stringify({ gameId: g.id, sr: { mode: normalizeSrMode($("#srMode").value), sharpness } })
           });
           showToast(t("savedToast"));
           renderAll();
@@ -957,10 +1051,7 @@
         renderLibrary();
       }
     } catch {
-      const msg = (state.settings.language === "tr")
-        ? "Bağlantı kesildi — ayarlar kaydedilemedi, NoExcuse Launcher'ı yeniden açın."
-        : "Connection lost — please reopen NoExcuse Launcher.";
-      showToast(msg);
+      showToast(t("settingsConnLost"));
     }
   }
 
@@ -976,9 +1067,10 @@
     const dsr = state.settings?.defaultSrConfig || {};
     if ($("#defFgMode"))  $("#defFgMode").value  = dfg.mode || "DFG";
     if ($("#defFgVrr"))   $("#defFgVrr").value   = String(dfg.vrrMode ?? 1);
-    if ($("#defFgTheme")) $("#defFgTheme").value = dfg.theme || "vice";
-    if ($("#defSrMode"))  $("#defSrMode").value  = dsr.mode || "FSR4+";
-    if ($("#defSrSharp")) $("#defSrSharp").value = dsr.sharpness || "Auto";
+    if ($("#defFgTheme")) $("#defFgTheme").value = normalizeThemeId(dfg.theme || "vice");
+    if ($("#defFgAntiGhost")) $("#defFgAntiGhost").checked = !!dfg.antiGhostMfg;
+    if ($("#defSrMode"))  $("#defSrMode").value  = normalizeSrMode(dsr.mode);
+    if ($("#defSrSharp")) $("#defSrSharp").value = normalizeDefSrSharp(dsr.sharpness);
 
     try {
       const [ci, llog] = await Promise.all([API("/api/cache/info"), API("/api/launcher/log")]);
@@ -1126,17 +1218,31 @@
     catch (err) { showToast(err?.message || "Error"); }
   };
   if ($("#btnSaveDefProfile")) $("#btnSaveDefProfile").onclick = async () => {
+    const prevDfg = state?.settings?.defaultFgConfig || {};
     await updateSettings({
-      defaultFgConfig: { mode: $("#defFgMode").value, vrrMode: parseInt($("#defFgVrr").value, 10), theme: $("#defFgTheme").value },
-      defaultSrConfig: { mode: $("#defSrMode").value, sharpness: $("#defSrSharp").value }
+      defaultFgConfig: {
+        ...prevDfg,
+        mode: $("#defFgMode").value,
+        vrrMode: parseInt($("#defFgVrr").value, 10),
+        theme: $("#defFgTheme").value,
+        antiGhostMfg: $("#defFgAntiGhost")?.checked ? 1 : 0
+      },
+      defaultSrConfig: { mode: normalizeSrMode($("#defSrMode").value), sharpness: $("#defSrSharp").value }
     });
     showToast(t("savedToast"));
   };
   if ($("#btnApplyDefAll")) $("#btnApplyDefAll").onclick = async () => {
     try {
+      const prevDfg = state?.settings?.defaultFgConfig || {};
       await updateSettings({
-        defaultFgConfig: { mode: $("#defFgMode").value, vrrMode: parseInt($("#defFgVrr").value, 10), theme: $("#defFgTheme").value },
-        defaultSrConfig: { mode: $("#defSrMode").value, sharpness: $("#defSrSharp").value }
+        defaultFgConfig: {
+          ...prevDfg,
+          mode: $("#defFgMode").value,
+          vrrMode: parseInt($("#defFgVrr").value, 10),
+          theme: $("#defFgTheme").value,
+          antiGhostMfg: $("#defFgAntiGhost")?.checked ? 1 : 0
+        },
+        defaultSrConfig: { mode: normalizeSrMode($("#defSrMode").value), sharpness: $("#defSrSharp").value }
       });
       const r = await API("/api/profiles/apply-default", { method: "POST", body: JSON.stringify({}) });
       showToast(`${r.appliedCount} game(s) updated` + (r.errors?.length ? ` (${r.errors.length} err)` : ""));
@@ -1257,7 +1363,7 @@
       }).catch(() => {
         if (!offlineWarned) {
           offlineWarned = true;
-          showToast("Sunucu bağlantısı koptu — NoExcuse Launcher'ı yeniden açın.");
+          showToast(t("serverDisconnected"));
         }
       });
     };

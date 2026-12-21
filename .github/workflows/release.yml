@@ -86,6 +86,10 @@ jobs:
           - **Portable Archive:** ``$zipName`` *(standalone ``NoExcuseLauncher.exe`` + script installer)*
 
           ## Highlights
+          - Full **`FSR4- Lite`** support (`FSR4+` / `FSR4-` / `FSR4- Lite` + canonical `Auto` / `0.00..1.00` RCAS sharpness)
+          - Full **`AntiGhostMfg`** & **`HighPriorityPresentQueue`** UI/API support and complete 20-key `/api/profiles/apply-default`
+          - Per-game SR log priority (`<dllDir>\fsr412_rdna3_opt.log` first, global fallback)
+          - Fixed startup theme sync race, added 3.5s UI + backend launch debounce, graceful `WM_CLOSE` self-update handoff & `packages\launcher\` pruning, scanner `\\` boundary fix, and EN/TR i18n polish
           - Automatic game discovery across Steam, Epic, GOG, Xbox/Game Pass, EA, Ubisoft, all fixed drives & custom folders
           - One-click install, update, and clean uninstall with SHA-256 verification and automatic UAC elevation for protected folders
           - Read-only PE export check for **NoExcuse-SR / NoExcuse-FG C ABI v1** unified `[Home]` menu compatibility
