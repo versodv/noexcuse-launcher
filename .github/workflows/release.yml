@@ -86,6 +86,7 @@ jobs:
           - **Portable Archive:** ``$zipName`` *(standalone ``NoExcuseLauncher.exe`` + script installer)*
 
           ## Highlights
+          - **Hotfix (v1.2.4):** Passes `-ExactDir` to compatible NoExcuse-FG / NoExcuse-SR installer scripts so installs always target the exact game DLL directory and never spill into `_disabled*` / backup / sibling folders; also skips `_disabled*`, `disabled_*`, `_original*`, and `backup`/`backups` folders during game scanning
           - **Hotfix (v1.2.3):** Resilient Steam library discovery — checks all Steam registry roots (`HKLM WOW6432Node`, `HKLM`, `HKCU`) plus standard drive fallback paths (`Steam` / `SteamLibrary`), validates `steamapps` presence, and reads both `steamapps\libraryfolders.vdf` and `config\libraryfolders.vdf` so a stale/overwritten `WOW6432Node\Valve\Steam\InstallPath` never hides Steam games
           - Full **`FSR4- Lite`** support (`FSR4+` / `FSR4-` / `FSR4- Lite` + canonical `Auto` / `0.00..1.00` RCAS sharpness)
           - Full **`AntiGhostMfg`** & **`HighPriorityPresentQueue`** UI/API support and complete 20-key `/api/profiles/apply-default`
