@@ -583,12 +583,35 @@ inline std::wstring findFfxDllDirRecursive(const std::wstring& root, int maxDept
 inline std::vector<std::wstring> getSteamLibraries() {
     std::vector<std::wstring> libs;
     std::unordered_set<std::wstring> seen;
+    auto isDir = [](const std::wstring& p) {
+        if (p.empty() || wutil::isExcludedPath(p)) return false;
+        DWORD a = GetFileAttributesW(p.c_str());
+        return (a != INVALID_FILE_ATTRIBUTES) && ((a & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    };
+    auto normPath = [](const std::wstring& p) -> std::wstring {
+        return wutil::utf8ToWide(wutil::normalizeSlashes(wutil::wideToUtf8(p)));
+    };
     auto addLib = [&](std::wstring p) {
-        p = wutil::utf8ToWide(wutil::normalizeSlashes(wutil::wideToUtf8(p)));
-        if (wutil::isExcludedPath(p)) return;
+        p = normPath(p);
+        if (p.empty() || wutil::isExcludedPath(p)) return;
+        if (!isDir(p + L"\\steamapps")) return;
         std::wstring lp = wutil::toLowerW(p);
-        if (seen.insert(lp).second && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (seen.insert(lp).second) {
             libs.push_back(p);
+        }
+    };
+
+    // Collect all candidate Steam roots without early-breaking on a single registry key
+    // (third-party installers/repacks sometimes overwrite WOW6432Node\Valve\Steam\InstallPath).
+    std::vector<std::wstring> steamCandidates;
+    std::unordered_set<std::wstring> candSeen;
+    auto addCandidate = [&](const std::wstring& raw) {
+        if (raw.empty()) return;
+        std::wstring p = normPath(raw);
+        if (p.empty() || wutil::isExcludedPath(p)) return;
+        std::wstring lp = wutil::toLowerW(p);
+        if (candSeen.insert(lp).second) {
+            steamCandidates.push_back(p);
         }
     };
 
@@ -596,33 +619,46 @@ inline std::vector<std::wstring> getSteamLibraries() {
         L"SOFTWARE\\WOW6432Node\\Valve\\Steam",
         L"SOFTWARE\\Valve\\Steam"
     };
-    std::wstring steamRoot;
     for (const wchar_t* rk : regKeys) {
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, rk, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
             wchar_t buf[MAX_PATH] = {};
             DWORD sz = sizeof(buf), ty = 0;
-            if (RegQueryValueExW(hKey, L"InstallPath", nullptr, &ty, (LPBYTE)buf, &sz) == ERROR_SUCCESS) {
-                steamRoot = buf;
+            if (RegQueryValueExW(hKey, L"InstallPath", nullptr, &ty, (LPBYTE)buf, &sz) == ERROR_SUCCESS && buf[0]) {
+                addCandidate(buf);
             }
             RegCloseKey(hKey);
-            if (!steamRoot.empty()) break;
         }
     }
-    if (steamRoot.empty()) {
+    {
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Valve\\Steam", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
             wchar_t buf[MAX_PATH] = {};
             DWORD sz = sizeof(buf), ty = 0;
-            if (RegQueryValueExW(hKey, L"SteamPath", nullptr, &ty, (LPBYTE)buf, &sz) == ERROR_SUCCESS) {
-                steamRoot = buf;
+            if (RegQueryValueExW(hKey, L"SteamPath", nullptr, &ty, (LPBYTE)buf, &sz) == ERROR_SUCCESS && buf[0]) {
+                addCandidate(buf);
             }
             RegCloseKey(hKey);
         }
     }
-    if (!steamRoot.empty()) {
-        addLib(steamRoot);
-        std::string vdf = wutil::readTextFile(steamRoot + L"\\steamapps\\libraryfolders.vdf");
+
+    // Standard fallback Steam / SteamLibrary paths across all fixed drives
+    wchar_t driveBuf[512] = {};
+    DWORD dLen = GetLogicalDriveStringsW(511, driveBuf);
+    for (DWORD off = 0; off < dLen && driveBuf[off] != L'\0'; ) {
+        std::wstring root = driveBuf + off;
+        off += (DWORD)root.size() + 1;
+        if (GetDriveTypeW(root.c_str()) != DRIVE_FIXED) continue;
+        if (root.back() != L'\\') root.push_back(L'\\');
+        addCandidate(root + L"Program Files (x86)\\Steam");
+        addCandidate(root + L"Program Files\\Steam");
+        addCandidate(root + L"Steam");
+        addCandidate(root + L"SteamLibrary");
+    }
+
+    auto parseLibraryVdf = [&](const std::wstring& vdfPath) {
+        std::string vdf = wutil::readTextFile(vdfPath);
+        if (vdf.empty()) return;
         std::regex re("\"path\"\\s+\"([^\"]+)\"");
         auto it = std::sregex_iterator(vdf.begin(), vdf.end(), re);
         auto end = std::sregex_iterator();
@@ -635,6 +671,12 @@ inline std::vector<std::wstring> getSteamLibraries() {
             }
             addLib(wutil::utf8ToWide(unesc));
         }
+    };
+
+    for (const auto& cand : steamCandidates) {
+        addLib(cand);
+        parseLibraryVdf(cand + L"\\steamapps\\libraryfolders.vdf");
+        parseLibraryVdf(cand + L"\\config\\libraryfolders.vdf");
     }
     return libs;
 }
