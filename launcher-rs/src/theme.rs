@@ -196,7 +196,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "aurora",
         label: "Aurora Violet",
-        overlay_id: "vice",
+        overlay_id: "aurora",
         is_light: false,
         bg_1: (13, 10, 28),
         bg_2: (26, 16, 52),
@@ -216,7 +216,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "emerald",
         label: "Emerald Carbon",
-        overlay_id: "tactical",
+        overlay_id: "emerald",
         is_light: false,
         bg_1: (8, 16, 14),
         bg_2: (12, 30, 24),
@@ -236,7 +236,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "amber",
         label: "Amber Forge",
-        overlay_id: "compact",
+        overlay_id: "amber",
         is_light: false,
         bg_1: (18, 12, 9),
         bg_2: (34, 21, 13),
@@ -256,7 +256,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "sakura",
         label: "Sakura Dusk",
-        overlay_id: "vice",
+        overlay_id: "sakura",
         is_light: false,
         bg_1: (20, 10, 22),
         bg_2: (38, 16, 38),
@@ -882,7 +882,8 @@ impl ThemeSyncState {
             } else {
                 true
             };
-            if disk.sync_enabled == sync_enabled && theme_matches {
+            let owner_matches = disk.updated_by.eq_ignore_ascii_case("launcher");
+            if disk.sync_enabled == sync_enabled && theme_matches && (owner_matches || !sync_enabled) {
                 self.last_seq = self.last_seq.max(disk.seq);
                 self.last_modified = fs::metadata(path)
                     .ok()
@@ -952,7 +953,7 @@ impl ThemeSyncState {
             return None;
         }
 
-        if disk.seq > self.last_seq {
+        if disk.seq != self.last_seq && (disk.seq > self.last_seq || !is_launcher) {
             self.last_seq = disk.seq;
             self.last_modified = mtime;
             return Some(ThemeSyncUpdate {
