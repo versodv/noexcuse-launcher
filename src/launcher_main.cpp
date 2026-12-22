@@ -43,6 +43,9 @@ struct AppState {
     int          themeSyncLastSeq   = 0;
     std::string  authToken;
     std::string  gpuName;
+    UINT         gpuVendorId = 0;
+    UINT         gpuDeviceId = 0;
+    bool         isRdna4Gpu  = false;
     std::string  windowsVersion;
 
     std::mutex mtx;
@@ -94,23 +97,41 @@ static std::string genRandomToken() {
     return buf;
 }
 
-static std::string detectGpuName() {
+struct GpuInfo {
+    std::string name = "Unknown GPU";
+    UINT vendorId = 0;
+    UINT deviceId = 0;
+    bool isRdna4  = false;
+};
+
+static bool isRdna4Adapter(UINT vendorId, UINT deviceId, const std::string& name) {
+    if (vendorId != 0x1002u) return false;
+    if ((deviceId & 0xFF00u) == 0x7500u) return true; // Navi 48 / Navi 44 (RX 9000 series)
+    std::string lo = wutil::toLower(name);
+    if (lo.find("rx 90") != std::string::npos || lo.find("rx90") != std::string::npos) return true;
+    return false;
+}
+
+static GpuInfo detectGpuInfo() {
+    GpuInfo info;
     IDXGIFactory4* fac = nullptr;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&fac))) || !fac) return "Unknown GPU";
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&fac))) || !fac) return info;
     IDXGIAdapter1* adp = nullptr;
-    std::string best = "Unknown GPU";
     SIZE_T bestVram = 0;
     for (UINT i = 0; fac->EnumAdapters1(i, &adp) != DXGI_ERROR_NOT_FOUND; ++i) {
         DXGI_ADAPTER_DESC1 d{};
         adp->GetDesc1(&d);
         if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && d.DedicatedVideoMemory > bestVram) {
             bestVram = d.DedicatedVideoMemory;
-            best = wutil::wideToUtf8(d.Description);
+            info.name     = wutil::wideToUtf8(d.Description);
+            info.vendorId = d.VendorId;
+            info.deviceId = d.DeviceId;
+            info.isRdna4  = isRdna4Adapter(d.VendorId, d.DeviceId, info.name);
         }
         adp->Release();
     }
     fac->Release();
-    return best;
+    return info;
 }
 
 static void saveSettingsLocked();
@@ -520,6 +541,7 @@ static jmini::Value buildStateJson() {
     jmini::Value root = jmini::Value::makeObj();
     root["launcherVersion"] = jmini::Value::makeStr(LAUNCHER_VERSION);
     root["gpuName"]         = jmini::Value::makeStr(g_app.gpuName);
+    root["isRdna4Gpu"]      = jmini::Value::makeBool(g_app.isRdna4Gpu);
     root["windowsVersion"]  = jmini::Value::makeStr(g_app.windowsVersion);
     root["dataDir"]         = jmini::Value::makeStr(wutil::wideToUtf8(g_app.dataDir));
     root["coversBusy"]      = jmini::Value::makeBool(g_app.coversBusy.load());
@@ -958,8 +980,17 @@ static void handleClient(SOCKET sock) {
         bool wantFg = reqJ.getBool("installFg", false);
         bool wantSr = reqJ.getBool("installSr", false);
         bool ackAc  = reqJ.getBool("acknowledgeAntiCheatRisk", false);
+        bool skippedSrRdna4 = false;
+        if (g_app.isRdna4Gpu && wantSr) {
+            wantSr = false;
+            skippedSrRdna4 = true;
+            appLog("[RDNA4] RDNA 4 detected — native FSR 4 active, skipping NoExcuse-SR for gameId=" + gid);
+        }
         if (!wantFg && !wantSr) {
-            jmini::Value e = jmini::Value::makeObj(); e["error"] = jmini::Value::makeStr("Select at least one component (FG or SR).");
+            jmini::Value e = jmini::Value::makeObj();
+            e["error"] = jmini::Value::makeStr(skippedSrRdna4
+                ? "RDNA 4 detected — native FSR 4 active, skipping NoExcuse-SR."
+                : "Select at least one component (FG or SR).");
             sendJson(sock, 400, e); closesocket(sock); return;
         }
         scanner::GameEntry g;
@@ -1017,13 +1048,16 @@ static void handleClient(SOCKET sock) {
         else if (wantFg) title += " (FG)";
         else if (wantSr) title += " (SR)";
         auto job = createJob(title);
-        std::thread([job, g, wantFg, wantSr]() {
+        std::thread([job, g, wantFg, wantSr, skippedSrRdna4]() {
             ScopeGuard opGuard([&]() {
                 std::lock_guard<std::mutex> lk(g_app.mtx);
                 g_app.activeGameOps.erase(g.id);
             });
             bool allOk = true;
             std::wstring targetDir = wutil::utf8ToWide(g.dllDir);
+            if (skippedSrRdna4) {
+                job->log("[INFO] RDNA 4 detected — native FSR 4 active, skipping NoExcuse-SR.");
+            }
             if (wantSr && allOk) {
                 job->log("=== Step: Installing NoExcuse-SR ===");
                 job->setProgress(15);
@@ -1151,7 +1185,7 @@ static void handleClient(SOCKET sock) {
             std::vector<std::pair<scanner::GameEntry, int>> todo;
             for (const auto& g : snap) {
                 int mask = 0;
-                if (g.srInstalled && !lSr.empty() && wutil::compareSemVer(g.srVersion, lSr) < 0) mask |= 2;
+                if (!g_app.isRdna4Gpu && g.srInstalled && !lSr.empty() && wutil::compareSemVer(g.srVersion, lSr) < 0) mask |= 2;
                 if (g.fgInstalled && !lFg.empty() && wutil::compareSemVer(g.fgVersion, lFg) < 0) mask |= 1;
                 if (mask) todo.push_back({g, mask});
             }
@@ -1968,14 +2002,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     g_app.themeSyncPath  = g_app.dataDir + L"\\theme_sync.ini";
     g_app.logPath        = g_app.dataDir + L"\\launcher.log";
     g_app.authToken      = genRandomToken();
-    g_app.gpuName        = detectGpuName();
+    {
+        GpuInfo gi = detectGpuInfo();
+        g_app.gpuName     = gi.name;
+        g_app.gpuVendorId = gi.vendorId;
+        g_app.gpuDeviceId = gi.deviceId;
+        g_app.isRdna4Gpu  = gi.isRdna4;
+    }
     g_app.windowsVersion = wutil::getWindowsVersionString();
 
     std::error_code ec;
     fs::create_directories(g_app.coversDir, ec);
     fs::create_directories(g_app.packagesDir, ec);
     loadSettings();
-    appLog(std::string("Starting NoExcuse Launcher v") + LAUNCHER_VERSION + (g_app.headlessMode.load() ? " [headless]" : "") + " | " + g_app.windowsVersion + " | GPU: " + g_app.gpuName);
+    {
+        char idBuf[48];
+        snprintf(idBuf, sizeof(idBuf), " (0x%04X:0x%04X%s)", g_app.gpuVendorId, g_app.gpuDeviceId, g_app.isRdna4Gpu ? ", RDNA 4" : "");
+        appLog(std::string("Starting NoExcuse Launcher v") + LAUNCHER_VERSION + (g_app.headlessMode.load() ? " [headless]" : "") + " | " + g_app.windowsVersion + " | GPU: " + g_app.gpuName + idBuf);
+    }
 
     // Fast startup scan, then reconcile theme_sync.ini now that g_app.games is populated
     rescanGames();

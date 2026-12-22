@@ -86,7 +86,8 @@
       launchStarted: "Başlatılıyor: ",
       launchCooldown: "Oyun zaten başlatılıyor — lütfen bekleyin...",
       fgAntiGhost: "Anti-Ghosting (Hayalet Önleme 3×–6×)",
-      fgHighPrioPresent: "Yüksek Öncelikli Present Kuyruğu"
+      fgHighPrioPresent: "Yüksek Öncelikli Present Kuyruğu",
+      rdna4SkipSr: "RDNA 4 algılandı — donanımsal FSR 4 aktif, NoExcuse-SR atlanıyor."
     },
     en: {
       navLibrary: "Library", navUpdates: "Updates", navCustomize: "Customize", navFolders: "Folders", navSystem: "System",
@@ -149,7 +150,8 @@
       launchStarted: "Launching ",
       launchCooldown: "Already launching — please wait...",
       fgAntiGhost: "Anti-Ghosting (3×–6×)",
-      fgHighPrioPresent: "High-Priority Present Queue"
+      fgHighPrioPresent: "High-Priority Present Queue",
+      rdna4SkipSr: "RDNA 4 detected — native FSR 4 active, skipping NoExcuse-SR."
     }
   };
 
@@ -670,15 +672,17 @@
           <span class="badge ${g.fgUpdateAvail ? "warn" : (g.fgInstalled ? "ok" : "")}">${g.fgUpdateAvail ? "↑" : (g.fgInstalled ? "✓" : "—")}</span>
         </div>
 
-        <div class="install-box">
+        <div class="install-box" ${state.isRdna4Gpu ? 'style="opacity:.72"' : ""}>
           <label>
-            <input type="checkbox" id="chkSr" ${g.hasSrDll || g.hasMonoDll ? "checked" : ""} />
+            <input type="checkbox" id="chkSr" ${!state.isRdna4Gpu && (g.hasSrDll || g.hasMonoDll) ? "checked" : ""} ${state.isRdna4Gpu ? "disabled" : ""} />
             <div>
               <strong>NoExcuse-SR (FSR4+ / FSR4- / FSR4- Lite + RCAS)</strong>
-              <small>${g.srInstalled ? t("installedPrefix") + escapeHtml(g.srVersion) : t("notInstalled")} ${lSr ? "· GitHub: " + escapeHtml(lSr) : ""}</small>
+              ${state.isRdna4Gpu
+                ? `<small style="color:var(--accent)">${escapeHtml(t("rdna4SkipSr"))}</small>`
+                : `<small>${g.srInstalled ? t("installedPrefix") + escapeHtml(g.srVersion) : t("notInstalled")} ${lSr ? "· GitHub: " + escapeHtml(lSr) : ""}</small>`}
             </div>
           </label>
-          <span class="badge ${g.srUpdateAvail ? "warn" : (g.srInstalled ? "ok" : "")}">${g.srUpdateAvail ? "↑" : (g.srInstalled ? "✓" : "—")}</span>
+          <span class="badge ${state.isRdna4Gpu ? "" : (g.srUpdateAvail ? "warn" : (g.srInstalled ? "ok" : ""))}">${state.isRdna4Gpu ? "RDNA 4" : (g.srUpdateAvail ? "↑" : (g.srInstalled ? "✓" : "—"))}</span>
         </div>
 
         <button class="btn btn-accent" id="btnDoInstall">${t("btnInstallSel")}</button>
@@ -693,7 +697,7 @@
       `;
       $("#btnDoInstall").onclick = async () => {
         const installFg = $("#chkFg").checked;
-        const installSr = $("#chkSr").checked;
+        const installSr = !state.isRdna4Gpu && $("#chkSr").checked;
         if (!installFg && !installSr) {
           showToast(t("selectComponentWarn"));
           return;
