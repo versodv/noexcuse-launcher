@@ -59,9 +59,14 @@ inline bool isNoisySubdir(const std::wstring& leaf) {
         L"redist", L"_commonredist", L"directx", L"vcredist", L"dotnet", L"mods", L"archive",
         L"paks", L"data", L"content", L"assets", L"textures", L"meshes", L"r6", L"red4ext",
         L"bonus", L"soundtrack", L"artbook", L"support", L"installers", L"__installer",
+        L"backup", L"backups", L"original", L"originals",
         L"noexcuse", L"node_modules", L".git", L"build", L"yedek", L"belgeler"
     };
     for (const wchar_t* s : kSkip) if (l == s) return true;
+    if (l.rfind(L"_disabled", 0) == 0 || l.rfind(L"disabled_", 0) == 0 || l.rfind(L"disabled-", 0) == 0 ||
+        l.rfind(L"_original", 0) == 0 || l.find(L"_disabled_") != std::wstring::npos) {
+        return true;
+    }
     return false;
 }
 

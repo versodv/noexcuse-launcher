@@ -613,8 +613,11 @@ static bool dirNeedsAdmin(const std::wstring& dir);
 static bool runInstallScriptForGame(const std::wstring& pkgDir, const std::wstring& targetDir,
                                     bool uninstall, std::shared_ptr<updater::JobState> job) {
     std::wstring script = pkgDir + L"\\install_game.ps1";
+    std::string scriptText = wutil::readTextFile(script);
+    bool supportsExactDir = (scriptText.find("$ExactDir") != std::string::npos);
     std::wstring psInner = L"& " + wutil::psSingleQuote(script) +
                            L" -GameDir " + wutil::psSingleQuote(targetDir) +
+                           (supportsExactDir ? L" -ExactDir" : L"") +
                            L" -NoGui" + (uninstall ? L" -Uninstall" : L"") +
                            L"; exit $LASTEXITCODE";
 
