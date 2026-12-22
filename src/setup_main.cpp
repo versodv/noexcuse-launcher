@@ -476,6 +476,13 @@ bool performUninstall(bool silent, bool purgeData) {
     if (!menu.empty()) DeleteFileW(joinPath(menu, std::wstring(kAppName) + L".lnk").c_str());
 
     RegDeleteKeyW(HKEY_CURRENT_USER, kRegSubKey);
+    {
+        HKEY hRun = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &hRun) == ERROR_SUCCESS) {
+            RegDeleteValueW(hRun, L"NoExcuseLauncher");
+            RegCloseKey(hRun);
+        }
+    }
 
     if (!dir.empty() && dir.size() > 10) {
         DeleteFileW(joinPath(dir, kExeName).c_str());
@@ -929,7 +936,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         RECT rCalc = {0, 0, 0, 0};
         DrawTextW(hdc, kAppName, -1, &rCalc, DT_CALCRECT | DT_SINGLELINE);
         int pillX = S(94) + (rCalc.right - rCalc.left) + S(12);
-        RECT rPill = {pillX, S(34), pillX + S(52), S(52)};
+        RECT rPill = {pillX, S(34), pillX + S(112), S(52)};
         drawRoundRect(hdc, rPill, S(9), RGB(44, 28, 48), cAccent1);
         SelectObject(hdc, g_ui.fontBadge);
         SetTextColor(hdc, RGB(255, 168, 186));
@@ -985,7 +992,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(hdc, g_ui.fontSmall);
         SetTextColor(hdc, cDim);
         RECT rFoot = {S(26), S(334), S(320), S(358)};
-        DrawTextW(hdc, L"versodv • No admin required • ~2.3 MB", -1, &rFoot, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(hdc, L"versodv • No admin required • ~21 MB", -1, &rFoot, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         SelectObject(hdc, oldF);
         EndPaint(hwnd, &ps);

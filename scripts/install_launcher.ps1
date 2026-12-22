@@ -51,7 +51,7 @@ foreach ($lnkPath in @($StartMenu, $Desktop)) {
 }
 
 # Register in Windows Apps & Features (HKCU - no admin required)
-$DisplayVer = "1.2.4"
+$DisplayVer = "2.0.0"
 $VerHeaderPath = Join-Path (Split-Path -Parent $PSScriptRoot) "src\version.h"
 if (Test-Path $VerHeaderPath) {
     $vh = Get-Content $VerHeaderPath -Raw

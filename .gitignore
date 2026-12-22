@@ -6,3 +6,4 @@
 *.log
 build/
 dist/
+launcher-rs/target/
