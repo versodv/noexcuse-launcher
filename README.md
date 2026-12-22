@@ -30,7 +30,7 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 
 ## Quick Start (3 Steps)
 
-1. **Download:** Grab `NoExcuseLauncher-Setup-v1.1.0.exe` from [Releases](https://github.com/versodv/noexcuse-launcher/releases/latest).
+1. **Download:** Grab the latest `NoExcuseLauncher-Setup-v<version>.exe` from [Releases](https://github.com/versodv/noexcuse-launcher/releases/latest).
 2. **Install:** Run the setup (no administrator rights needed). It creates Desktop & Start Menu shortcuts and can be uninstalled anytime from Windows Apps & Features.
 3. **Pick a Game & Click Install:** Open the launcher, click any detected game, choose **NoExcuse-FG**, **NoExcuse-SR**, or both, and click **Install / Update**.
 
@@ -39,7 +39,7 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 ## Everyday Features
 
 ### Game & Mod Management
-- **Easy Settings Editor:** Change Frame Gen mode (`DFG / Auto`, `2×–6×`), VRR cap, overlay theme, hotkeys (`Home` / `PageUp`), RDNA 2 speed profiles, and SR mode (`FSR4+` / `FSR4-`) + RCAS sharpness without touching `.ini` files.
+- **Easy Settings Editor:** Change Frame Gen mode (`DFG / Auto`, `2×–6×`), VRR cap, overlay theme, hotkeys (`Home` / `PageUp`), RDNA 2 speed profiles, and SR mode (`FSR4+` / `FSR4-` / `FSR4- Lite`) + RCAS sharpness without touching `.ini` files.
 - **Update All:** Keep every modded game up to date in a single click, plus built-in **Self-Update** for the launcher itself.
 - **Protected Folders Supported:** Automatically prompts for Windows permission (UAC) only when a game is installed inside a protected folder like `Program Files`.
 
@@ -68,11 +68,14 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 ### Official AMD FSR DLLs & First-Time Shader Compilation
 - **Your own official AMD FSR DLLs are required:** Neither NoExcuse-FG nor NoExcuse-SR distributes AMD binaries, neural weights, or derived shaders. Their installers automatically locate your local official AMD DLLs (`4.0.2.4555` for FG, `4.1.2.4555` for SR) or offer to download the official AMD FidelityFX SDK `v2.4.0`.
 - **One-time local shader compilation:**
-  - **NoExcuse-SR:** Compiles 384 unified shaders once into `%LOCALAPPDATA%\FSR412_RDNA3_Opt\` (~1–2 minutes per the SR release notes; shared cache avoids ~70 MB per-game duplication per the SR README).
+  - **NoExcuse-SR:** Compiles 384 unified shaders once into `%LOCALAPPDATA%\FSR412_RDNA3_Opt\` on RDNA 3 / RDNA 2 (~1–2 minutes; shared cache avoids ~70 MB per-game duplication). On **RDNA 4 (`RX 9000`)**, shader compilation is automatically skipped.
   - **NoExcuse-FG:** No shader build is required on RDNA 4 (native FP8). On RDNA 3/3.5 and RDNA 2, local shader packs are built once into `%LOCALAPPDATA%\RDNA3-MLFG\`.
 
 ### Supported Hardware & Behavior on Unsupported GPUs
-- **Supported GPUs:** AMD **RDNA 4** (`RX 9000` — FG), **RDNA 3 / 3.5** (`RX 7000` & handheld APUs — FG + SR), and **RDNA 2** (`RX 6000` — FG + SR; SR's RDNA 2 backend has not yet been benchmarked on physical RDNA 2 hardware).
+- **Supported GPUs:**
+  - **AMD RDNA 4 (`RX 9000`):** Full **NoExcuse-FG** + **NoExcuse-SR** support. Installing NoExcuse-SR automatically via the launcher on RX 9000 GPUs is completely safe — it automatically runs in **Native FP8 passthrough** (skipping RDNA 2/3 shader patching) while still upgrading **FSR 3.1 → FSR 4.1.2** and providing live **RCAS** sharpness control (`FSR4-` / `FSR4- Lite` modes are RDNA 2/3-only).
+  - **AMD RDNA 3 / 3.5 (`RX 7000` & handheld APUs):** Full **NoExcuse-FG** + **NoExcuse-SR** (`FSR4+`, `FSR4-`, `FSR4- Lite`, RCAS).
+  - **AMD RDNA 2 (`RX 6000`):** **NoExcuse-FG** + **NoExcuse-SR** (SR's RDNA 2 backend has not yet been benchmarked on physical RDNA 2 hardware).
 - **Other GPUs (NVIDIA, Intel, pre-RDNA 2 AMD):**
   - *Launcher (`src/launcher_main.cpp`):* Queries the primary DXGI adapter (`detectGpuName()`) for display and logging only; it does **not** block installation on unsupported GPUs.
   - *NoExcuse-SR (`src/fsr412_transpiler.cpp` / `src/proxy_dll.cpp`):* First-time setup aborts on non-AMD GPUs (`ERROR: No AMD GPU adapter found`) and fails on AMD GPUs lacking FSR 4.1.2 INT8 target shaders; at runtime without a valid shader cache, the proxy falls back to stock passthrough.
@@ -112,7 +115,7 @@ Outputs are placed in `dist\`:
 ## Related Projects
 
 - **[NoExcuse-FG](https://github.com/versodv/noexcuse-fg)** — 2×–6× / Auto ML Frame Generation for AMD RDNA 4, 3, and 2
-- **[NoExcuse-SR](https://github.com/versodv/noexcuse-sr)** — FSR4+ / FSR4− Super Resolution for AMD RDNA 3 and 2
+- **[NoExcuse-SR](https://github.com/versodv/noexcuse-sr)** — FSR4+ / FSR4− / FSR4− Lite Super Resolution for AMD RDNA 3 & 2, plus automatic Native FP8 FSR 3.1 → FSR 4.1.2 upgrade & live RCAS on RDNA 4
 
 ---
 
