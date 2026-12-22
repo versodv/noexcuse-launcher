@@ -1,5 +1,7 @@
 # NoExcuse Launcher
 
+> **NoExcuse Ecosystem:** **Launcher** · [NoExcuse-FG (2×–6× Frame Gen)](https://github.com/versodv/noexcuse-fg) · [NoExcuse-SR (FSR4+ / FSR4-)](https://github.com/versodv/noexcuse-sr) · [Troubleshooting & FAQ](docs/TROUBLESHOOTING.md)
+
 **One app to install, update, and configure [NoExcuse-FG](https://github.com/versodv/noexcuse-fg) and [NoExcuse-SR](https://github.com/versodv/noexcuse-sr) for all your games.**
 
 [![Latest Release](https://img.shields.io/github/v/release/versodv/noexcuse-launcher?label=Release&color=ff4ca6)](https://github.com/versodv/noexcuse-launcher/releases/latest)
