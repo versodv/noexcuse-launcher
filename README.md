@@ -57,6 +57,11 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
 - **Windows 10 or Windows 11 (64-bit)**
 - Microsoft Edge WebView2 Runtime *(pre-installed on Windows 11; automatically falls back to Edge app mode if missing)*
 
+### Supported Games
+- **DirectX 12 + Native AMD FSR 3.1+ (FidelityFX API):** Games must run in **DX12** mode and ship AMD's FidelityFX DX12 API (`amd_fidelityfx_framegeneration_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_dx12.dll`, or `amd_fidelityfx_loader_dx12.dll`).
+- **In-Game Setting Required:** Enable **FSR Frame Generation** (for NoExcuse-FG) and/or **FSR Upscaling** (for NoExcuse-SR) in the game's graphics settings — the in-game `[Home]` menu only activates once the game initializes FidelityFX DX12.
+- **DLSS-Only / Legacy FSR 3.0 Games (e.g., Palworld):** Games without native FSR 3.1+ support (or games that default to DX11) will not load NoExcuse directly; they require **DirectX 12** (e.g., `-dx12` launch option) and a bridge such as **OptiScaler**.
+
 ### Official AMD FSR DLLs & First-Time Shader Compilation
 - **Your own official AMD FSR DLLs are required:** Neither NoExcuse-FG nor NoExcuse-SR distributes AMD binaries, neural weights, or derived shaders. Their installers automatically locate your local official AMD DLLs (`4.0.2.4555` for FG, `4.1.2.4555` for SR) or offer to download the official AMD FidelityFX SDK `v2.4.0`.
 - **One-time local shader compilation:**
