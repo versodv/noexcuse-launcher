@@ -213,10 +213,10 @@ fn build_poster_card<'a>(
                 }),
         );
     }
-    if game.fg_installed {
+    if game.fg_installed || game.opti_fg_installed {
         right_badges = right_badges.push(badge_chip("FG", rt.accent));
     }
-    if game.sr_installed {
+    if game.sr_installed || game.opti_sr_installed {
         right_badges = right_badges.push(badge_chip("SR", rt.accent_secondary));
     }
     if needs_update {
@@ -255,7 +255,7 @@ fn build_poster_card<'a>(
 
     let status_dot: Element<'a, Message> = if needs_update {
         icons::arrow_up(rt.warning).into()
-    } else if game.fg_installed || game.sr_installed {
+    } else if game.fg_installed || game.sr_installed || game.opti_fg_installed || game.opti_sr_installed {
         icons::check(rt.success).into()
     } else {
         text("").size(11).into()
@@ -342,15 +342,15 @@ fn view_list<'a>(
         if game.anti_cheat_detected {
             badges = badges.push(badge_chip("Anti-Cheat", rt.warning));
         }
-        if game.fg_installed {
+        if game.fg_installed || game.opti_fg_installed {
             badges = badges.push(badge_chip("FG", rt.accent));
         }
-        if game.sr_installed {
+        if game.sr_installed || game.opti_sr_installed {
             badges = badges.push(badge_chip("SR", rt.accent_secondary));
         }
         if needs_update {
             badges = badges.push(badge_chip(s.badge_update, rt.warning));
-        } else if game.fg_installed || game.sr_installed {
+        } else if game.fg_installed || game.sr_installed || game.opti_fg_installed || game.opti_sr_installed {
             badges = badges.push(icons::check(rt.success));
         }
 
@@ -485,7 +485,9 @@ pub fn matches_filter(
     let is_fav = app.settings.game_override_bool(&g.id, "favorite");
     let pass_filter = match filter {
         LibraryFilter::All => !is_hidden,
-        LibraryFilter::Installed => !is_hidden && (g.fg_installed || g.sr_installed),
+        LibraryFilter::Installed => {
+            !is_hidden && (g.fg_installed || g.sr_installed || g.opti_fg_installed || g.opti_sr_installed)
+        }
         LibraryFilter::Updates => !is_hidden && app.game_has_update(g),
         LibraryFilter::Favorites => !is_hidden && is_fav,
         LibraryFilter::Hidden => is_hidden,

@@ -63,6 +63,16 @@ pub fn view_game_drawer<'a>(
                 String::new()
             }
         )
+    } else if game.opti_fg_installed {
+        format!(
+            "FG Opti v{}{}",
+            if game.opti_fg_version.is_empty() { "?" } else { &game.opti_fg_version },
+            if app.game_fg_needs_update(game) {
+                format!(" ({})", s.badge_update)
+            } else {
+                String::new()
+            }
+        )
     } else {
         s.drawer_fg_off.into()
     };
@@ -71,6 +81,16 @@ pub fn view_game_drawer<'a>(
             "SR v{} • {}{}",
             if game.sr_version.is_empty() { "?" } else { &game.sr_version },
             game.sr_config.mode,
+            if app.game_sr_needs_update(game) {
+                format!(" ({})", s.badge_update)
+            } else {
+                String::new()
+            }
+        )
+    } else if game.opti_sr_installed {
+        format!(
+            "SR Opti v{}{}",
+            if game.opti_sr_version.is_empty() { "?" } else { &game.opti_sr_version },
             if app.game_sr_needs_update(game) {
                 format!(" ({})", s.badge_update)
             } else {
@@ -102,6 +122,10 @@ pub fn view_game_drawer<'a>(
     .spacing(6)
     .align_y(Alignment::Center);
 
+    if game.has_optiscaler {
+        top_meta_row = top_meta_row.push(pill("OptiScaler".to_string(), rt.accent_secondary));
+    }
+
     if game.fg_installed || game.sr_installed {
         let (abi_lbl, abi_col) = match game.abi_status.as_str() {
             "abi_v1" | "fg_v1_ready" | "sr_v1_standalone" => ("ABI v1", rt.success),
@@ -129,7 +153,7 @@ pub fn view_game_drawer<'a>(
                 fg_status,
                 if app.game_fg_needs_update(game) {
                     rt.warning
-                } else if game.fg_installed {
+                } else if game.fg_installed || game.opti_fg_installed {
                     rt.accent
                 } else {
                     rt.text_muted
@@ -139,7 +163,7 @@ pub fn view_game_drawer<'a>(
                 sr_status,
                 if app.game_sr_needs_update(game) {
                     rt.warning
-                } else if game.sr_installed {
+                } else if game.sr_installed || game.opti_sr_installed {
                     rt.accent_secondary
                 } else {
                     rt.text_muted
@@ -330,8 +354,14 @@ pub fn view_game_drawer<'a>(
         install_btn_raw = install_btn_raw.on_press(Message::InstallSelectedForGame(game.id.clone()));
     }
 
+    let opti_mode = app.drawer_optiscaler_mode && game.has_optiscaler;
     let can_uninstall = !job_busy
-        && ((app.drawer_want_fg && game.fg_installed) || (app.drawer_want_sr && game.sr_installed));
+        && if opti_mode {
+            (app.drawer_want_fg && game.opti_fg_installed)
+                || (app.drawer_want_sr && game.opti_sr_installed)
+        } else {
+            (app.drawer_want_fg && game.fg_installed) || (app.drawer_want_sr && game.sr_installed)
+        };
     let mut uninstall_btn_raw = button(
         row![icons::trash(rt.danger), text(s.drawer_uninstall).size(12).color(rt.danger)]
             .spacing(6)
@@ -344,9 +374,58 @@ pub fn view_game_drawer<'a>(
             uninstall_btn_raw.on_press(Message::UninstallSelectedForGame(game.id.clone()));
     }
 
-    let mod_card = container(
-        column![
-            text(s.drawer_mods_section).size(14).color(rt.text_primary),
+    let mut mod_col = column![
+        text(s.drawer_mods_section).size(14).color(rt.text_primary),
+    ]
+    .spacing(10);
+
+    if game.has_optiscaler {
+        let can_standalone = game.layout != "optiscaler";
+        let mut std_btn = button(text("Standalone").size(11))
+            .padding([5, 10])
+            .style(move |_, st| {
+                if !opti_mode {
+                    rt.primary_button(st)
+                } else {
+                    rt.secondary_button(st)
+                }
+            });
+        if can_standalone {
+            std_btn = std_btn.on_press(Message::DrawerSetOptiScalerMode(false));
+        }
+        let opti_btn = button(text("OptiScaler Plugin").size(11))
+            .padding([5, 10])
+            .style(move |_, st| {
+                if opti_mode {
+                    rt.primary_button(st)
+                } else {
+                    rt.secondary_button(st)
+                }
+            })
+            .on_press(Message::DrawerSetOptiScalerMode(true));
+
+        mod_col = mod_col.push(
+            row![
+                text("Install Target").size(12).color(rt.text_muted),
+                horizontal_space(),
+                ripple(std_btn, 8.0, rt.preset.is_light),
+                ripple(opti_btn, 8.0, rt.preset.is_light),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+        if opti_mode {
+            mod_col = mod_col.push(
+                text("Installs into OptiScaler\\custom\\NoExcuse-FG (ffx_fg + dlssg) and NoExcuse-SR (ffx).")
+                    .size(11)
+                    .color(rt.text_muted)
+                    .wrapping(text::Wrapping::Word),
+            );
+        }
+    }
+
+    mod_col = mod_col
+        .push(
             row![
                 checkbox("NoExcuse-FG (2×–6× / DFG)", app.drawer_want_fg)
                     .on_toggle(Message::DrawerToggleWantFg)
@@ -362,6 +441,8 @@ pub fn view_game_drawer<'a>(
                 .color(rt.text_muted),
             ]
             .align_y(Alignment::Center),
+        )
+        .push(
             row![
                 checkbox("NoExcuse-SR (FSR4+ / FSR4−)", app.drawer_want_sr)
                     .on_toggle(Message::DrawerToggleWantSr)
@@ -377,17 +458,19 @@ pub fn view_game_drawer<'a>(
                 .color(rt.text_muted),
             ]
             .align_y(Alignment::Center),
+        )
+        .push(
             row![
                 ripple(install_btn_raw, 10.0, rt.preset.is_light),
                 ripple(uninstall_btn_raw, 10.0, rt.preset.is_light),
             ]
             .spacing(10),
-        ]
-        .spacing(10),
-    )
-    .padding(16)
-    .width(Length::Fill)
-    .style(move |_| rt.drawer_inner_card_style());
+        );
+
+    let mod_card = container(mod_col)
+        .padding(16)
+        .width(Length::Fill)
+        .style(move |_| rt.drawer_inner_card_style());
 
     sections = sections.push(mod_card);
 

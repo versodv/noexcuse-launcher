@@ -34,6 +34,16 @@ pub struct GameEntry {
     pub sr_abi_version: i32,
     pub fg_supports_abi_v1: bool,
     pub abi_status: String,
+    #[serde(default)]
+    pub has_optiscaler: bool,
+    #[serde(default)]
+    pub opti_fg_installed: bool,
+    #[serde(default)]
+    pub opti_fg_version: String,
+    #[serde(default)]
+    pub opti_sr_installed: bool,
+    #[serde(default)]
+    pub opti_sr_version: String,
     pub cover_path: Option<PathBuf>,
     pub hero_path: Option<PathBuf>,
     pub fg_config: FgConfig,
@@ -663,6 +673,7 @@ fn find_ffx_dll_dir_recursive(root: &Path, max_depth: usize) -> Option<PathBuf> 
     let mut q = VecDeque::from([(root.to_path_buf(), 0usize)]);
     let mut best_mono: Option<PathBuf> = None;
     let mut best_loader: Option<PathBuf> = None;
+    let mut best_opti: Option<PathBuf> = None;
     let mut visited = 0usize;
 
     while let Some((cur, depth)) = q.pop_front() {
@@ -673,7 +684,8 @@ fn find_ffx_dll_dir_recursive(root: &Path, max_depth: usize) -> Option<PathBuf> 
         let Ok(rd) = fs::read_dir(&cur) else {
             continue;
         };
-        let (mut has_fg, mut has_sr, mut has_mono, mut has_loader) = (false, false, false, false);
+        let (mut has_fg, mut has_sr, mut has_mono, mut has_loader, mut has_opti_ini, mut has_opti_dir) =
+            (false, false, false, false, false, false);
         for e in rd.flatten() {
             let Ok(ft) = e.file_type() else {
                 continue;
@@ -693,10 +705,15 @@ fn find_ffx_dll_dir_recursive(root: &Path, max_depth: usize) -> Option<PathBuf> 
                     "amd_fidelityfx_upscaler_dx12.dll" => has_sr = true,
                     "amd_fidelityfx_dx12.dll" => has_mono = true,
                     "amd_fidelityfx_loader_dx12.dll" => has_loader = true,
+                    "optiscaler.ini" => has_opti_ini = true,
                     _ => {}
                 }
-            } else if ft.is_dir() && depth < max_depth && !is_noisy_subdir(&nm) {
-                q.push_back((p, depth + 1));
+            } else if ft.is_dir() {
+                if nm == "optiscaler" {
+                    has_opti_dir = true;
+                } else if depth < max_depth && !is_noisy_subdir(&nm) {
+                    q.push_back((p, depth + 1));
+                }
             }
         }
         if has_fg || has_sr {
@@ -706,10 +723,13 @@ fn find_ffx_dll_dir_recursive(root: &Path, max_depth: usize) -> Option<PathBuf> 
             best_mono = Some(cur.clone());
         }
         if has_loader && best_loader.is_none() {
-            best_loader = Some(cur);
+            best_loader = Some(cur.clone());
+        }
+        if has_opti_ini && has_opti_dir && best_opti.is_none() {
+            best_opti = Some(cur);
         }
     }
-    best_mono.or(best_loader)
+    best_mono.or(best_loader).or(best_opti)
 }
 
 pub fn inspect_game(
@@ -746,12 +766,19 @@ pub fn inspect_game(
     let has_sr_backup = exists(&p_sr_old) || exists(&p_sr_orig) || exists(&p_sr_bak);
     let has_mono_backup = exists(&p_mo_old) || exists(&p_mo_orig) || exists(&p_mo_bak);
 
+    let opti_dir = dll_dir.join("OptiScaler");
+    let opti_custom_dir = opti_dir.join("custom");
+    let has_optiscaler = (!is_excluded_path(&opti_custom_dir) && opti_custom_dir.is_dir())
+        || (!is_excluded_path(&opti_dir) && opti_dir.is_dir() && exists(&dll_dir.join("OptiScaler.ini")));
+
     let layout = if has_fg_dll || has_sr_dll {
         "modular"
     } else if has_mono_dll {
         "monolithic"
     } else if has_loader_dll {
         "loader"
+    } else if has_optiscaler {
+        "optiscaler"
     } else {
         "none"
     }
@@ -865,6 +892,38 @@ pub fn inspect_game(
         };
     }
 
+    let mut opti_fg_installed = false;
+    let mut opti_fg_version = String::new();
+    let mut opti_sr_installed = false;
+    let mut opti_sr_version = String::new();
+    if has_optiscaler {
+        for sub in ["ffx_fg", "dlssg"] {
+            let p = opti_custom_dir
+                .join("NoExcuse-FG")
+                .join(sub)
+                .join("amd_fidelityfx_framegeneration_dx12.dll");
+            if exists(&p) {
+                let vi = read_pe_version(&p);
+                if is_noexcuse_fg(&vi) {
+                    opti_fg_installed = true;
+                    opti_fg_version = vi.product_version;
+                    break;
+                }
+            }
+        }
+        let p_osr = opti_custom_dir
+            .join("NoExcuse-SR")
+            .join("ffx")
+            .join("amd_fidelityfx_upscaler_dx12.dll");
+        if exists(&p_osr) {
+            let vi = read_pe_version(&p_osr);
+            if is_noexcuse_sr(&vi) {
+                opti_sr_installed = true;
+                opti_sr_version = vi.product_version;
+            }
+        }
+    }
+
     let mut sr_abi_version = -1;
     if sr_installed {
         let sr_path = if sr_is_monolithic { &p_mo } else { &p_sr };
@@ -935,6 +994,11 @@ pub fn inspect_game(
         sr_abi_version,
         fg_supports_abi_v1,
         abi_status,
+        has_optiscaler,
+        opti_fg_installed,
+        opti_fg_version,
+        opti_sr_installed,
+        opti_sr_version,
         cover_path,
         hero_path,
         fg_config,

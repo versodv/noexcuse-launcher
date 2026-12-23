@@ -849,6 +849,138 @@ pub async fn run_install_script(
     }
 }
 
+fn find_package_dll(pkg_dir: &Path, dll_name: &str) -> Option<PathBuf> {
+    let direct = pkg_dir.join(dll_name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let in_dist = pkg_dir.join("dist").join(dll_name);
+    if in_dist.is_file() {
+        return Some(in_dist);
+    }
+    None
+}
+
+/// Install NoExcuse-FG or NoExcuse-SR directly into OptiScaler v10+'s `OptiScaler/custom/` plugin tree.
+/// - FG: `OptiScaler/custom/NoExcuse-FG/{ffx_fg,dlssg}/amd_fidelityfx_framegeneration_dx12.dll`
+/// - SR: `OptiScaler/custom/NoExcuse-SR/ffx/amd_fidelityfx_upscaler_dx12.dll`
+pub async fn install_optiscaler_plugin(
+    pkg_dir: &Path,
+    target_dir: &Path,
+    is_fg: bool,
+    tx: &mpsc::UnboundedSender<JobUpdate>,
+) -> Result<(), String> {
+    if is_excluded_path(target_dir) {
+        return Err("Access to this path is restricted.".into());
+    }
+    let (dll_name, plugin_folder, subdirs): (&str, &str, &[&str]) = if is_fg {
+        (
+            "amd_fidelityfx_framegeneration_dx12.dll",
+            "NoExcuse-FG",
+            &["ffx_fg", "dlssg"],
+        )
+    } else {
+        (
+            "amd_fidelityfx_upscaler_dx12.dll",
+            "NoExcuse-SR",
+            &["ffx"],
+        )
+    };
+    let src_dll = find_package_dll(pkg_dir, dll_name)
+        .ok_or_else(|| format!("Package is missing {dll_name} in {}", pkg_dir.display()))?;
+
+    let plugin_root = target_dir.join("OptiScaler").join("custom").join(plugin_folder);
+    let dst_paths: Vec<PathBuf> = subdirs
+        .iter()
+        .map(|sub| plugin_root.join(sub).join(dll_name))
+        .collect();
+
+    if dir_needs_admin(target_dir) {
+        let _ = tx.send(JobUpdate::Log(
+            "[INFO] OptiScaler folder requires Administrator permission (UAC)...".into(),
+        ));
+        let mut cmds = Vec::new();
+        for dst in &dst_paths {
+            let parent = dst.parent().unwrap_or(&plugin_root);
+            cmds.push(format!(
+                "New-Item -ItemType Directory -Force -Path {} | Out-Null; Copy-Item -Force {} {}",
+                ps_single_quote(&parent.to_string_lossy()),
+                ps_single_quote(&src_dll.to_string_lossy()),
+                ps_single_quote(&dst.to_string_lossy()),
+            ));
+        }
+        let ps_inner = format!("{}; exit $LASTEXITCODE", cmds.join("; "));
+        let rc = tokio::task::spawn_blocking(move || run_elevated_powershell(&ps_inner))
+            .await
+            .map_err(|e| format!("UAC task failed: {e}"))??;
+        if rc != 0 {
+            return Err(format!("Elevated OptiScaler plugin install failed (exit code {rc})"));
+        }
+    } else {
+        for dst in &dst_paths {
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+            }
+            fs::copy(&src_dll, dst)
+                .map_err(|e| format!("Failed to copy {} -> {}: {e}", src_dll.display(), dst.display()))?;
+        }
+    }
+
+    for dst in &dst_paths {
+        let _ = tx.send(JobUpdate::Log(format!(
+            "[OK] Installed OptiScaler plugin -> {}",
+            dst.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Remove `OptiScaler/custom/NoExcuse-FG` or `OptiScaler/custom/NoExcuse-SR`.
+pub async fn uninstall_optiscaler_plugin(
+    target_dir: &Path,
+    is_fg: bool,
+    tx: &mpsc::UnboundedSender<JobUpdate>,
+) -> Result<(), String> {
+    if is_excluded_path(target_dir) {
+        return Err("Access to this path is restricted.".into());
+    }
+    let plugin_folder = if is_fg { "NoExcuse-FG" } else { "NoExcuse-SR" };
+    let plugin_root = target_dir.join("OptiScaler").join("custom").join(plugin_folder);
+    if !plugin_root.exists() {
+        let _ = tx.send(JobUpdate::Log(format!(
+            "[INFO] OptiScaler plugin folder already absent: {}",
+            plugin_root.display()
+        )));
+        return Ok(());
+    }
+
+    if dir_needs_admin(target_dir) {
+        let _ = tx.send(JobUpdate::Log(
+            "[INFO] OptiScaler folder requires Administrator permission (UAC)...".into(),
+        ));
+        let ps_inner = format!(
+            "Remove-Item -Recurse -Force {}; exit $LASTEXITCODE",
+            ps_single_quote(&plugin_root.to_string_lossy())
+        );
+        let rc = tokio::task::spawn_blocking(move || run_elevated_powershell(&ps_inner))
+            .await
+            .map_err(|e| format!("UAC task failed: {e}"))??;
+        if rc != 0 {
+            return Err(format!("Elevated OptiScaler plugin uninstall failed (exit code {rc})"));
+        }
+    } else {
+        fs::remove_dir_all(&plugin_root)
+            .map_err(|e| format!("Failed to remove {}: {e}", plugin_root.display()))?;
+    }
+
+    let _ = tx.send(JobUpdate::Log(format!(
+        "[OK] Removed OptiScaler plugin -> {}",
+        plugin_root.display()
+    )));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,5 +1020,37 @@ mod tests {
              şğıöüçŞĞİÖÜÇ  pkg.zip\n"
         );
         assert_eq!(lookup_sha_in_sums(&sums, "pkg.zip"), None);
+    }
+
+    #[tokio::test]
+    async fn optiscaler_plugin_install_and_uninstall_round_trip() {
+        let tmp = std::env::temp_dir().join(format!("noexcuse_opti_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let pkg_fg = tmp.join("pkg_fg");
+        let pkg_sr = tmp.join("pkg_sr");
+        let game_dir = tmp.join("game");
+        fs::create_dir_all(&pkg_fg).unwrap();
+        fs::create_dir_all(&pkg_sr).unwrap();
+        fs::create_dir_all(game_dir.join("OptiScaler").join("custom")).unwrap();
+        fs::write(pkg_fg.join("amd_fidelityfx_framegeneration_dx12.dll"), b"FG_BYTES").unwrap();
+        fs::write(pkg_sr.join("amd_fidelityfx_upscaler_dx12.dll"), b"SR_BYTES").unwrap();
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        install_optiscaler_plugin(&pkg_fg, &game_dir, true, &tx).await.unwrap();
+        install_optiscaler_plugin(&pkg_sr, &game_dir, false, &tx).await.unwrap();
+
+        let ffx_fg = game_dir.join("OptiScaler\\custom\\NoExcuse-FG\\ffx_fg\\amd_fidelityfx_framegeneration_dx12.dll");
+        let dlssg = game_dir.join("OptiScaler\\custom\\NoExcuse-FG\\dlssg\\amd_fidelityfx_framegeneration_dx12.dll");
+        let ffx_sr = game_dir.join("OptiScaler\\custom\\NoExcuse-SR\\ffx\\amd_fidelityfx_upscaler_dx12.dll");
+        assert_eq!(fs::read(&ffx_fg).unwrap(), b"FG_BYTES");
+        assert_eq!(fs::read(&dlssg).unwrap(), b"FG_BYTES");
+        assert_eq!(fs::read(&ffx_sr).unwrap(), b"SR_BYTES");
+
+        uninstall_optiscaler_plugin(&game_dir, true, &tx).await.unwrap();
+        uninstall_optiscaler_plugin(&game_dir, false, &tx).await.unwrap();
+        assert!(!game_dir.join("OptiScaler\\custom\\NoExcuse-FG").exists());
+        assert!(!game_dir.join("OptiScaler\\custom\\NoExcuse-SR").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

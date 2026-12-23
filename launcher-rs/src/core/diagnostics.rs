@@ -332,14 +332,24 @@ pub fn create_support_bundle(
         } else {
             format!(" (proxy={})", g.fg_proxy_dll)
         };
+        let opti_tag = if g.has_optiscaler {
+            format!(
+                " Opti(FG={},SR={})",
+                if g.opti_fg_installed { g.opti_fg_version.as_str() } else { "none" },
+                if g.opti_sr_installed { g.opti_sr_version.as_str() } else { "none" },
+            )
+        } else {
+            String::new()
+        };
         report.push_str(&format!(
-            "  - {} [{} | {}] FG={}{} SR={} ABI={} Backup(FG={},SR={},Mono={}) AC={}\r\n",
+            "  - {} [{} | {}] FG={}{} SR={}{} ABI={} Backup(FG={},SR={},Mono={}) AC={}\r\n",
             g.name,
             g.source,
             g.layout,
             if g.fg_installed { g.fg_version.as_str() } else { "none" },
             proxy_tag,
             if g.sr_installed { g.sr_version.as_str() } else { "none" },
+            opti_tag,
             g.abi_status,
             if g.has_fg_backup { 1 } else { 0 },
             if g.has_sr_backup { 1 } else { 0 },
