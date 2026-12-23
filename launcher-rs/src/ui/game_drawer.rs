@@ -416,7 +416,7 @@ pub fn view_game_drawer<'a>(
         );
         if opti_mode {
             mod_col = mod_col.push(
-                text("Installs into OptiScaler\\custom\\NoExcuse-FG (ffx_fg + dlssg) and NoExcuse-SR (ffx).")
+                text("Installs into OptiScaler\\custom\\NoExcuse-FG (ffx_fg + dlssg) and NoExcuse-SR (ffx). In OptiScaler menu, select NoExcuse-FG under FSR FG Provider (Frame Gen = On) and/or NoExcuse-SR under Upscalers.")
                     .size(11)
                     .color(rt.text_muted)
                     .wrapping(text::Wrapping::Word),

@@ -933,6 +933,86 @@ pub async fn install_optiscaler_plugin(
             dst.display()
         )));
     }
+
+    // First-time users who only install via OptiScaler plugin may not yet have %LOCALAPPDATA%\RDNA3-MLFG\fsr402_core.dll
+    // (and local RDNA 2/3 shader packs). Automatically bootstrap them once via setup_shaders.ps1 -NoGui if missing!
+    if is_fg {
+        let core_ok = std::env::var_os("LOCALAPPDATA")
+            .map(|la| PathBuf::from(la).join("RDNA3-MLFG").join("fsr402_core.dll").is_file())
+            .unwrap_or(false);
+        let setup_ps1 = pkg_dir.join("setup_shaders.ps1");
+        if !core_ok && setup_ps1.is_file() {
+            let _ = tx.send(JobUpdate::Log(
+                "[INFO] %LOCALAPPDATA%\\RDNA3-MLFG\\fsr402_core.dll missing — running one-time core & shader setup..."
+                    .into(),
+            ));
+            let ps_inner = format!(
+                "& {} -NoGui; exit $LASTEXITCODE",
+                ps_single_quote(&setup_ps1.to_string_lossy())
+            );
+            let mut cmd = tokio::process::Command::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &ps_inner,
+            ])
+            .current_dir(pkg_dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+            #[cfg(windows)]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Failed to start setup_shaders.ps1: {e}"))?;
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            let tx_out = tx.clone();
+            let h_out = tokio::spawn(async move {
+                if let Some(out) = stdout {
+                    let mut reader = BufReader::new(out).lines();
+                    while let Ok(Some(line)) = reader.next_line().await {
+                        if !line.trim().is_empty() {
+                            let _ = tx_out.send(JobUpdate::Log(line));
+                        }
+                    }
+                }
+            });
+            let tx_err = tx.clone();
+            let h_err = tokio::spawn(async move {
+                if let Some(err) = stderr {
+                    let mut reader = BufReader::new(err).lines();
+                    while let Ok(Some(line)) = reader.next_line().await {
+                        if !line.trim().is_empty() {
+                            let _ = tx_err.send(JobUpdate::Log(format!("[ERR] {line}")));
+                        }
+                    }
+                }
+            });
+            let status = child
+                .wait()
+                .await
+                .map_err(|e| format!("setup_shaders.ps1 wait failed: {e}"))?;
+            let _ = h_out.await;
+            let _ = h_err.await;
+            if !status.success() {
+                return Err(format!(
+                    "Core/shader setup exited with code {}",
+                    status.code().unwrap_or(-1)
+                ));
+            }
+            let _ = tx.send(JobUpdate::Log(
+                "[OK] Local FSR 4.0.2 core & shader packs ready in %LOCALAPPDATA%\\RDNA3-MLFG\\".into(),
+            ));
+        }
+    }
     Ok(())
 }
 

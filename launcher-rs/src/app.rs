@@ -2071,7 +2071,10 @@ impl LauncherApp {
                     let _ = tx.send(JobUpdate::Finished {
                         ok: true,
                         summary: if opti_mode {
-                            format!("OptiScaler plugins updated cleanly in {}!", g.name)
+                            format!(
+                                "OptiScaler plugins installed in {}! In OptiScaler menu: pick NoExcuse-FG (FSR FG Provider + Frame Gen ON) / NoExcuse-SR.",
+                                g.name
+                            )
                         } else {
                             format!("{} updated cleanly!", g.name)
                         },
