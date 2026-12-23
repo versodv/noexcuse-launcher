@@ -112,6 +112,115 @@ pub fn cached_release_info(comp: &str, repo: &str, pkg_root: &Path) -> ReleaseIn
     ri
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct CachedReleaseEntry {
+    #[serde(default)]
+    etag: String,
+    release: ReleaseInfo,
+}
+
+fn release_cache_path(pkg_root: &Path, comp: &str) -> PathBuf {
+    pkg_root.join(format!(".release_cache_{comp}.json"))
+}
+
+fn load_release_cache(pkg_root: &Path, comp: &str) -> Option<CachedReleaseEntry> {
+    let raw = fs::read_to_string(release_cache_path(pkg_root, comp)).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_release_cache(pkg_root: &Path, comp: &str, etag: &str, release: &ReleaseInfo) {
+    let _ = fs::create_dir_all(pkg_root);
+    let entry = CachedReleaseEntry {
+        etag: etag.to_string(),
+        release: release.clone(),
+    };
+    if let Ok(json) = serde_json::to_string(&entry) {
+        let _ = fs::write(release_cache_path(pkg_root, comp), json);
+    }
+}
+
+fn refresh_local_cache_status(ri: &mut ReleaseInfo, comp: &str, pkg_root: &Path) {
+    if ri.latest_tag.is_empty() {
+        return;
+    }
+    let exact_dir = pkg_root.join(comp).join(&ri.latest_tag);
+    if let Some(resolved) = resolve_package_script_dir(&exact_dir) {
+        ri.cached_path = Some(resolved);
+        ri.is_cached = true;
+    } else {
+        ri.cached_path = None;
+        ri.is_cached = false;
+    }
+}
+
+/// Rate-limit-free fallback via `https://github.com/{repo}/releases/latest` redirect -> `/releases/tag/{tag}`.
+async fn fetch_latest_release_web_fallback(
+    client: &reqwest::Client,
+    comp: &str,
+    repo: &str,
+    pkg_root: &Path,
+    cached_entry: Option<&CachedReleaseEntry>,
+) -> Option<ReleaseInfo> {
+    let web_url = format!("https://github.com/{repo}/releases/latest");
+    let resp = client.get(&web_url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let final_url = resp.url().as_str();
+    let tag = final_url
+        .rsplit("/releases/tag/")
+        .next()
+        .filter(|t| *t != final_url && !t.is_empty())?
+        .split(['?', '#'])
+        .next()?
+        .trim()
+        .to_string();
+    if tag.is_empty() {
+        return None;
+    }
+
+    // If disk cache already has full metadata for this exact tag, reuse it!
+    if let Some(ce) = cached_entry {
+        if ce.release.latest_tag.eq_ignore_ascii_case(&tag) {
+            let mut ri = ce.release.clone();
+            ri.error = None;
+            refresh_local_cache_status(&mut ri, comp, pkg_root);
+            return Some(ri);
+        }
+    }
+
+    let dl_base = format!("https://github.com/{repo}/releases/download/{tag}");
+    let mut ri = ReleaseInfo {
+        component: comp.to_string(),
+        repo: repo.to_string(),
+        latest_tag: tag.clone(),
+        title: format!("{repo} {tag}"),
+        sums_url: format!("{dl_base}/SHA256SUMS.txt"),
+        ..Default::default()
+    };
+
+    match comp {
+        "fg" => {
+            ri.zip_name = format!("noexcuse-fg-{tag}-release.zip");
+            ri.zip_url = format!("{dl_base}/{}", ri.zip_name);
+        }
+        "sr" => {
+            ri.zip_name = format!("noexcuse-sr-{tag}-release.zip");
+            ri.zip_url = format!("{dl_base}/{}", ri.zip_name);
+        }
+        "launcher" => {
+            ri.setup_name = format!("NoExcuseLauncher-Setup-{tag}.exe");
+            ri.setup_url = format!("{dl_base}/{}", ri.setup_name);
+            ri.zip_name = format!("noexcuse-launcher-{tag}-portable.zip");
+            ri.zip_url = format!("{dl_base}/{}", ri.zip_name);
+        }
+        _ => {}
+    }
+
+    refresh_local_cache_status(&mut ri, comp, pkg_root);
+    Some(ri)
+}
+
 pub async fn fetch_latest_release(
     client: &reqwest::Client,
     comp: &str,
@@ -119,28 +228,67 @@ pub async fn fetch_latest_release(
     pkg_root: &Path,
 ) -> ReleaseInfo {
     let mut ri = cached_release_info(comp, repo, pkg_root);
+    let disk_cache = load_release_cache(pkg_root, comp);
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let resp = match client
+    let mut req = client
         .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-    {
+        .header("Accept", "application/vnd.github+json");
+    if let Some(ref ce) = disk_cache {
+        if !ce.etag.is_empty() {
+            req = req.header("If-None-Match", &ce.etag);
+        }
+    }
+
+    let resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
+            if let Some(mut fb) =
+                fetch_latest_release_web_fallback(client, comp, repo, pkg_root, disk_cache.as_ref())
+                    .await
+            {
+                fb.error = None;
+                return fb;
+            }
             ri.error = Some(format!("Network error: {e}"));
             return ri;
         }
     };
 
+    // HTTP 304 Not Modified: does NOT consume GitHub API rate-limit quota!
+    if resp.status().as_u16() == 304 {
+        if let Some(ce) = disk_cache {
+            let mut cached = ce.release;
+            cached.error = None;
+            refresh_local_cache_status(&mut cached, comp, pkg_root);
+            return cached;
+        }
+    }
+
     if !resp.status().is_success() {
-        ri.error = Some(if resp.status().as_u16() == 404 {
+        let code = resp.status().as_u16();
+        // On HTTP 403 / 429 (GitHub API rate limit), fall back to rate-limit-free web redirect!
+        if matches!(code, 403 | 429) {
+            if let Some(fb) =
+                fetch_latest_release_web_fallback(client, comp, repo, pkg_root, disk_cache.as_ref())
+                    .await
+            {
+                return fb;
+            }
+        }
+        ri.error = Some(if code == 404 {
             "No published release yet".into()
         } else {
-            format!("GitHub API HTTP {}", resp.status().as_u16())
+            format!("GitHub API HTTP {code}")
         });
         return ri;
     }
+
+    let etag = resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
 
     let Ok(j) = resp.json::<serde_json::Value>().await else {
         ri.error = Some("Invalid GitHub JSON".into());
@@ -189,14 +337,8 @@ pub async fn fetch_latest_release(
         }
     }
 
-    let exact_dir = pkg_root.join(comp).join(&ri.latest_tag);
-    if let Some(resolved) = resolve_package_script_dir(&exact_dir) {
-        ri.cached_path = Some(resolved);
-        ri.is_cached = true;
-    } else {
-        ri.cached_path = None;
-        ri.is_cached = false;
-    }
+    refresh_local_cache_status(&mut ri, comp, pkg_root);
+    save_release_cache(pkg_root, comp, &etag, &ri);
     ri
 }
 
