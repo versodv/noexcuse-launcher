@@ -122,12 +122,22 @@ pub fn view_updates<'a>(
     } else {
         for g in pending {
             let fg_diff = if app.game_fg_needs_update(g) {
-                format!("FG {} → {}", g.fg_version, app.rel_fg.latest_tag)
+                let (tag, cur_ver) = if g.fg_installed && !g.fg_version.is_empty() {
+                    ("FG", g.fg_version.as_str())
+                } else {
+                    ("FG Opti", g.opti_fg_version.as_str())
+                };
+                format!("{tag} {cur_ver} → {}", app.rel_fg.latest_tag)
             } else {
                 String::new()
             };
             let sr_diff = if app.game_sr_needs_update(g) {
-                format!("SR {} → {}", g.sr_version, app.rel_sr.latest_tag)
+                let (tag, cur_ver) = if g.sr_installed && !g.sr_version.is_empty() {
+                    ("SR", g.sr_version.as_str())
+                } else {
+                    ("SR Opti", g.opti_sr_version.as_str())
+                };
+                format!("{tag} {cur_ver} → {}", app.rel_sr.latest_tag)
             } else {
                 String::new()
             };

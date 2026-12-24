@@ -332,7 +332,9 @@ fn view_list<'a>(
             .settings
             .game_override_str(&game.id, "customExe")
             .unwrap_or_default();
-        let can_play = !custom_exe.is_empty() || !game.exe_path.is_empty();
+        let can_play = !custom_exe.is_empty()
+            || !game.exe_path.is_empty()
+            || (game.source.eq_ignore_ascii_case("Steam") && !game.steam_app_id.is_empty());
         let game_id = game.id.clone();
 
         let mut badges = Row::new().spacing(6).align_y(Alignment::Center);

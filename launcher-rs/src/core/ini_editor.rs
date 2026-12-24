@@ -245,8 +245,56 @@ fn apply_ini_edits(existing: &str, section: &str, kvs: &[(&str, String)]) -> Str
 }
 
 pub fn load_game_configs(dll_dir: &Path) -> (FgConfig, SrConfig) {
-    let fg_ini = dll_dir.join("rdna3_mlfg.ini");
-    let sr_ini = dll_dir.join("noexcuse_sr.ini");
+    load_game_configs_for_mode(dll_dir, false)
+}
+
+pub fn opti_fg_ini_dirs(dll_dir: &Path) -> Vec<std::path::PathBuf> {
+    let base = dll_dir
+        .join("OptiScaler")
+        .join("custom")
+        .join("NoExcuse-FG");
+    let mut dirs = Vec::new();
+    for sub in ["ffx_fg", "dlssg"] {
+        let d = base.join(sub);
+        if d.is_dir() {
+            dirs.push(d);
+        }
+    }
+    dirs
+}
+
+pub fn opti_sr_ini_dir(dll_dir: &Path) -> Option<std::path::PathBuf> {
+    let d = dll_dir
+        .join("OptiScaler")
+        .join("custom")
+        .join("NoExcuse-SR")
+        .join("ffx");
+    if d.is_dir() {
+        Some(d)
+    } else {
+        None
+    }
+}
+
+pub fn load_game_configs_for_mode(dll_dir: &Path, opti_mode: bool) -> (FgConfig, SrConfig) {
+    let fg_ini = if opti_mode {
+        let opti_dirs = opti_fg_ini_dirs(dll_dir);
+        opti_dirs
+            .iter()
+            .map(|d| d.join("rdna3_mlfg.ini"))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| dll_dir.join("rdna3_mlfg.ini"))
+    } else {
+        dll_dir.join("rdna3_mlfg.ini")
+    };
+    let sr_ini = if opti_mode {
+        opti_sr_ini_dir(dll_dir)
+            .map(|d| d.join("noexcuse_sr.ini"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| dll_dir.join("noexcuse_sr.ini"))
+    } else {
+        dll_dir.join("noexcuse_sr.ini")
+    };
 
     let mode = normalize_fg_mode(&read_ini_value(&fg_ini, "Settings", "FrameGenMode", "DFG"));
 
@@ -346,8 +394,16 @@ pub fn load_game_configs(dll_dir: &Path) -> (FgConfig, SrConfig) {
     (fg, sr)
 }
 
+#[cfg(test)]
 pub fn save_fg_config(dll_dir: &Path, fg: &FgConfig) -> Result<(), String> {
-    let fg_ini = dll_dir.join("rdna3_mlfg.ini");
+    save_fg_config_for_mode(dll_dir, fg, false)
+}
+
+pub fn save_fg_config_for_mode(
+    dll_dir: &Path,
+    fg: &FgConfig,
+    opti_mode: bool,
+) -> Result<(), String> {
     let b = |v: bool| if v { "1".to_string() } else { "0".to_string() };
     let norm_mode = normalize_fg_mode(&fg.mode);
     let (ini_mode, synced_mult) = match norm_mode.as_str() {
@@ -382,15 +438,39 @@ pub fn save_fg_config(dll_dir: &Path, fg: &FgConfig) -> Result<(), String> {
         ("FpsCounter", b(fg.fps_counter)),
         ("FpsCounterKey", fg.fps_counter_key.clone()),
     ];
+    if opti_mode {
+        let opti_dirs = opti_fg_ini_dirs(dll_dir);
+        if !opti_dirs.is_empty() {
+            for d in opti_dirs {
+                write_ini_values(&d.join("rdna3_mlfg.ini"), "Settings", &kvs)?;
+            }
+            return Ok(());
+        }
+    }
+    let fg_ini = dll_dir.join("rdna3_mlfg.ini");
     write_ini_values(&fg_ini, "Settings", &kvs)
 }
 
+#[cfg(test)]
 pub fn save_sr_config(dll_dir: &Path, sr: &SrConfig) -> Result<(), String> {
-    let sr_ini = dll_dir.join("noexcuse_sr.ini");
+    save_sr_config_for_mode(dll_dir, sr, false)
+}
+
+pub fn save_sr_config_for_mode(
+    dll_dir: &Path,
+    sr: &SrConfig,
+    opti_mode: bool,
+) -> Result<(), String> {
     let kvs: Vec<(&str, String)> = vec![
         ("Mode", normalize_sr_mode(&sr.mode)),
         ("Sharpness", normalize_sr_sharpness(&sr.sharpness)),
     ];
+    if opti_mode {
+        if let Some(d) = opti_sr_ini_dir(dll_dir) {
+            return write_ini_values(&d.join("noexcuse_sr.ini"), "NoExcuseSR", &kvs);
+        }
+    }
+    let sr_ini = dll_dir.join("noexcuse_sr.ini");
     write_ini_values(&sr_ini, "NoExcuseSR", &kvs)
 }
 
@@ -596,5 +676,42 @@ mod tests {
         assert_eq!(normalize_sr_mode("FSR4-"), "FSR4-");
         assert_eq!(normalize_sr_mode("lite"), "FSR4- Lite");
         assert_eq!(normalize_sr_mode("unknown"), "FSR4+");
+    }
+
+    #[test]
+    fn optiscaler_mode_ini_load_and_save_targets_plugin_subdirs() {
+        let dir = make_temp_dir("opti_ini");
+        let ffx_fg = dir.join("OptiScaler\\custom\\NoExcuse-FG\\ffx_fg");
+        let dlssg = dir.join("OptiScaler\\custom\\NoExcuse-FG\\dlssg");
+        let ffx_sr = dir.join("OptiScaler\\custom\\NoExcuse-SR\\ffx");
+        fs::create_dir_all(&ffx_fg).unwrap();
+        fs::create_dir_all(&dlssg).unwrap();
+        fs::create_dir_all(&ffx_sr).unwrap();
+
+        let fg = FgConfig {
+            mode: "4x".into(),
+            multiplier: 4,
+            ..FgConfig::default()
+        };
+        let sr = SrConfig {
+            mode: "FSR4-".into(),
+            sharpness: "0.40".into(),
+        };
+        save_fg_config_for_mode(&dir, &fg, true).unwrap();
+        save_sr_config_for_mode(&dir, &sr, true).unwrap();
+
+        assert!(ffx_fg.join("rdna3_mlfg.ini").is_file());
+        assert!(dlssg.join("rdna3_mlfg.ini").is_file());
+        assert!(ffx_sr.join("noexcuse_sr.ini").is_file());
+        assert!(!dir.join("rdna3_mlfg.ini").is_file());
+        assert!(!dir.join("noexcuse_sr.ini").is_file());
+
+        let (loaded_fg, loaded_sr) = load_game_configs_for_mode(&dir, true);
+        assert_eq!(loaded_fg.mode, "4x");
+        assert_eq!(loaded_fg.multiplier, 4);
+        assert_eq!(loaded_sr.mode, "FSR4-");
+        assert_eq!(loaded_sr.sharpness, "0.40");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

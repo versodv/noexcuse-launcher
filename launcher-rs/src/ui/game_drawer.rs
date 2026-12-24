@@ -183,7 +183,9 @@ pub fn view_game_drawer<'a>(
         .settings
         .game_override_str(&game.id, "customExe")
         .unwrap_or_default();
-    let can_play = !custom_exe_val.is_empty() || !game.exe_path.is_empty();
+    let can_play = !custom_exe_val.is_empty()
+        || !game.exe_path.is_empty()
+        || (game.source.eq_ignore_ascii_case("Steam") && !game.steam_app_id.is_empty());
 
     // Primary Actions: Play, Open Folder, Favorite, Hide
     let mut play_btn_raw = button(
@@ -379,6 +381,47 @@ pub fn view_game_drawer<'a>(
     ]
     .spacing(10);
 
+    if game.optiscaler_status == "v10_uninstalled" || game.optiscaler_status == "legacy_v09" {
+        let warn_txt = if game.optiscaler_status == "v10_uninstalled" {
+            s.drawer_opti_uninstalled_warn
+        } else {
+            s.drawer_opti_v09_warn
+        };
+        let warn_title = if game.optiscaler_status == "v10_uninstalled" {
+            "OptiScaler Setup Incomplete (OptiScaler.dll)"
+        } else {
+            "Legacy OptiScaler v0.9.x Detected"
+        };
+        sections = sections.push(
+            container(
+                column![
+                    row![
+                        icons::shield(rt.warning),
+                        text(warn_title).size(12).color(rt.warning),
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center),
+                    text(warn_txt)
+                        .size(11)
+                        .color(rt.text_muted)
+                        .wrapping(text::Wrapping::Word),
+                ]
+                .spacing(6),
+            )
+            .padding(12)
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color { a: 0.14, ..rt.warning })),
+                border: Border {
+                    color: Color { a: 0.50, ..rt.warning },
+                    width: 1.0,
+                    radius: 10.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
+
     if game.has_optiscaler {
         let can_standalone = game.layout != "optiscaler";
         let mut std_btn = button(text("Standalone").size(11))
@@ -416,12 +459,73 @@ pub fn view_game_drawer<'a>(
         );
         if opti_mode {
             mod_col = mod_col.push(
-                text("Installs into OptiScaler\\custom\\NoExcuse-FG (ffx_fg + dlssg) and NoExcuse-SR (ffx). In OptiScaler menu, select NoExcuse-FG under FSR FG Provider (Frame Gen = On) and/or NoExcuse-SR under Upscalers.")
+                text("Installs into OptiScaler\\custom\\NoExcuse-FG (ffx_fg + dlssg) and NoExcuse-SR (ffx), auto-bootstraps official FSR cores/shaders, and sets default providers in OptiScaler.ini.")
                     .size(11)
                     .color(rt.text_muted)
                     .wrapping(text::Wrapping::Word),
             );
+        } else {
+            mod_col = mod_col.push(
+                container(
+                    text(s.drawer_opti_standalone_conflict_warn)
+                        .size(11)
+                        .color(rt.warning)
+                        .wrapping(text::Wrapping::Word),
+                )
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(Color { a: 0.12, ..rt.warning })),
+                    border: Border {
+                        color: Color { a: 0.45, ..rt.warning },
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..Default::default()
+                }),
+            );
         }
+    }
+
+    if !opti_mode && game.layout == "monolithic" && app.drawer_want_fg {
+        let zt_btn = button(text(s.drawer_fg_inj_zerotouch).size(11))
+            .padding([5, 10])
+            .style(move |_, st| {
+                if !app.drawer_legacy_monolithic {
+                    rt.primary_button(st)
+                } else {
+                    rt.secondary_button(st)
+                }
+            })
+            .on_press(Message::DrawerSetLegacyMonolithic(false));
+        let leg_btn = button(text(s.drawer_fg_inj_direct).size(11))
+            .padding([5, 10])
+            .style(move |_, st| {
+                if app.drawer_legacy_monolithic {
+                    rt.primary_button(st)
+                } else {
+                    rt.secondary_button(st)
+                }
+            })
+            .on_press(Message::DrawerSetLegacyMonolithic(true));
+
+        mod_col = mod_col
+            .push(
+                row![
+                    text(s.drawer_fg_injection_label).size(12).color(rt.text_muted),
+                    horizontal_space(),
+                    ripple(zt_btn, 8.0, rt.preset.is_light),
+                    ripple(leg_btn, 8.0, rt.preset.is_light),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .push(
+                text(s.drawer_fg_inj_direct_hint)
+                    .size(11)
+                    .color(rt.text_muted)
+                    .wrapping(text::Wrapping::Word),
+            );
     }
 
     mod_col = mod_col

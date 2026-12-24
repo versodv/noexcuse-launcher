@@ -1,6 +1,6 @@
 [package]
 name = "noexcuse-launcher"
-version = "2.0.2-preview.2"
+version = "2.0.2"
 edition = "2021"
 authors = ["versodv"]
 description = "Native Rust launcher for NoExcuse-FG and NoExcuse-SR"

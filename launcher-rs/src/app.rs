@@ -205,6 +205,7 @@ pub enum Message {
     DrawerToggleAdvanced,
     DrawerToggleCustomize,
     DrawerSetOptiScalerMode(bool),
+    DrawerSetLegacyMonolithic(bool),
     DrawerNameChanged(String),
     DrawerArgsChanged(String),
     SaveDrawerCustomization(String),
@@ -299,6 +300,7 @@ pub struct LauncherApp {
     pub drawer_want_fg: bool,
     pub drawer_want_sr: bool,
     pub drawer_optiscaler_mode: bool,
+    pub drawer_legacy_monolithic: bool,
     pub drawer_show_advanced: bool,
     pub drawer_show_customize: bool,
     pub drawer_name_edit: String,
@@ -416,6 +418,7 @@ impl LauncherApp {
             drawer_want_fg: true,
             drawer_want_sr: true,
             drawer_optiscaler_mode: false,
+            drawer_legacy_monolithic: false,
             drawer_show_advanced: false,
             drawer_show_customize: false,
             drawer_name_edit: String::new(),
@@ -542,8 +545,8 @@ impl LauncherApp {
             let af = self.settings.game_override_bool(&a.id, "favorite");
             let bf = self.settings.game_override_bool(&b.id, "favorite");
             bf.cmp(&af).then_with(|| {
-                let am = a.fg_installed || a.sr_installed;
-                let bm = b.fg_installed || b.sr_installed;
+                let am = a.fg_installed || a.sr_installed || a.opti_fg_installed || a.opti_sr_installed;
+                let bm = b.fg_installed || b.sr_installed || b.opti_fg_installed || b.opti_sr_installed;
                 bm.cmp(&am).then_with(|| {
                     self.display_name_for(a)
                         .to_lowercase()
@@ -1110,6 +1113,7 @@ impl LauncherApp {
                 let pkg_dir = self.paths.packages_dir.clone();
                 let mut rel_fg = self.rel_fg.clone();
                 let mut rel_sr = self.rel_sr.clone();
+                let is_rdna4 = self.gpu_info.is_rdna4;
                 let tx = self.job_tx.clone();
 
                 let _ = tx.send(JobUpdate::Started {
@@ -1274,7 +1278,8 @@ impl LauncherApp {
                             match rel_fg.cached_path {
                                 Some(ref pdir) => {
                                     let _ = tx.send(JobUpdate::Log(format!("--- Updating NoExcuse-FG in {} ---", g.name)));
-                                    if let Err(e) = updater::run_install_script(pdir, &target_dir, false, &tx).await {
+                                    let use_legacy = g.fg_is_monolithic && g.fg_proxy_dll.is_empty();
+                                    if let Err(e) = updater::run_install_script(pdir, &target_dir, false, use_legacy, &tx).await {
                                         let _ = tx.send(JobUpdate::Log(format!("[ERROR] FG update failed: {e}")));
                                         game_ok = false;
                                     }
@@ -1289,7 +1294,7 @@ impl LauncherApp {
                             match rel_fg.cached_path {
                                 Some(ref pdir) => {
                                     let _ = tx.send(JobUpdate::Log(format!("--- Updating NoExcuse-FG (OptiScaler plugin) in {} ---", g.name)));
-                                    if let Err(e) = updater::install_optiscaler_plugin(pdir, &target_dir, true, &tx).await {
+                                    if let Err(e) = updater::install_optiscaler_plugin(&client, pdir, &target_dir, true, is_rdna4, &tx).await {
                                         let _ = tx.send(JobUpdate::Log(format!("[ERROR] FG OptiScaler update failed: {e}")));
                                         game_ok = false;
                                     }
@@ -1304,7 +1309,7 @@ impl LauncherApp {
                             match rel_sr.cached_path {
                                 Some(ref pdir) => {
                                     let _ = tx.send(JobUpdate::Log(format!("--- Updating NoExcuse-SR in {} ---", g.name)));
-                                    if let Err(e) = updater::run_install_script(pdir, &target_dir, false, &tx).await {
+                                    if let Err(e) = updater::run_install_script(pdir, &target_dir, false, false, &tx).await {
                                         let _ = tx.send(JobUpdate::Log(format!("[ERROR] SR update failed: {e}")));
                                         game_ok = false;
                                     }
@@ -1319,7 +1324,7 @@ impl LauncherApp {
                             match rel_sr.cached_path {
                                 Some(ref pdir) => {
                                     let _ = tx.send(JobUpdate::Log(format!("--- Updating NoExcuse-SR (OptiScaler plugin) in {} ---", g.name)));
-                                    if let Err(e) = updater::install_optiscaler_plugin(pdir, &target_dir, false, &tx).await {
+                                    if let Err(e) = updater::install_optiscaler_plugin(&client, pdir, &target_dir, false, is_rdna4, &tx).await {
                                         let _ = tx.send(JobUpdate::Log(format!("[ERROR] SR OptiScaler update failed: {e}")));
                                         game_ok = false;
                                     }
@@ -1396,22 +1401,30 @@ impl LauncherApp {
             }
             Message::OpenGameDrawer(id) => {
                 if let Some(g) = self.games.iter_mut().find(|x| x.id == id) {
-                    let (live_fg, live_sr) = ini_editor::load_game_configs(&PathBuf::from(&g.dll_dir));
-                    g.fg_config = live_fg.clone();
-                    g.sr_config = live_sr.clone();
                     let fg_installed = g.fg_installed || g.opti_fg_installed;
                     let sr_installed = g.sr_installed || g.opti_sr_installed;
+                    // Default to OptiScaler Plugin mode whenever OptiScaler v10+ is detected and
+                    // Standalone FG/SR isn't already installed — prevents accidental double-proxy
+                    // (Zero-Touch + OptiScaler) launch crashes in monolithic games like Spider-Man 2!
                     let default_opti = g.has_optiscaler
                         && (g.layout == "optiscaler"
                             || g.opti_fg_installed
                             || g.opti_sr_installed
-                            || (!g.fg_installed && !g.sr_installed && !g.has_fg_dll && !g.has_sr_dll && !g.has_mono_dll));
+                            || (!g.fg_installed && !g.sr_installed));
+                    let (live_fg, live_sr) = ini_editor::load_game_configs_for_mode(
+                        &PathBuf::from(&g.dll_dir),
+                        default_opti,
+                    );
+                    g.fg_config = live_fg.clone();
+                    g.sr_config = live_sr.clone();
 
                     self.selected_game_id = Some(id.clone());
                     self.drawer_open = true;
                     self.drawer_want_fg = fg_installed || !sr_installed;
                     self.drawer_want_sr = sr_installed || !fg_installed;
                     self.drawer_optiscaler_mode = default_opti;
+                    self.drawer_legacy_monolithic =
+                        g.fg_installed && g.fg_is_monolithic && g.fg_proxy_dll.is_empty();
                     self.drawer_dfg_target_text = live_fg.dfg_target.to_string();
                     self.drawer_manual_hz_text = live_fg.manual_hz.to_string();
                     self.drawer_fg_edit = Some(live_fg);
@@ -1450,6 +1463,24 @@ impl LauncherApp {
             Message::LaunchGame(id) => {
                 if let Some(g) = self.games.iter().find(|x| x.id == id) {
                     let custom_exe = self.settings.game_override_str(&id, "customExe");
+                    let custom_args = self.settings.game_override_str(&id, "launchArgs");
+
+                    // For Steam games with no custom .exe/args override, launch via steam://rungameid/
+                    // so Steamworks / PlayStation PC SDK titles (e.g. Spider-Man 2) initialize properly.
+                    let try_steam_uri = custom_exe.as_deref().unwrap_or("").is_empty()
+                        && custom_args.as_deref().unwrap_or("").is_empty()
+                        && g.source.eq_ignore_ascii_case("Steam")
+                        && !g.steam_app_id.is_empty()
+                        && g.steam_app_id.chars().all(|c| c.is_ascii_digit());
+
+                    if try_steam_uri {
+                        let uri = format!("steam://rungameid/{}", g.steam_app_id);
+                        if open_uri_shell(&uri) {
+                            self.drawer_status_msg = None;
+                            return Task::none();
+                        }
+                    }
+
                     let exe_str = custom_exe
                         .as_deref()
                         .filter(|s| !s.is_empty())
@@ -1467,9 +1498,7 @@ impl LauncherApp {
                             if let Some(parent) = exe.parent() {
                                 cmd.current_dir(parent);
                             }
-                            if let Some(args_str) =
-                                self.settings.game_override_str(&id, "launchArgs")
-                            {
+                            if let Some(args_str) = custom_args {
                                 for arg in split_launch_args(&args_str) {
                                     cmd.arg(arg);
                                 }
@@ -1528,6 +1557,26 @@ impl LauncherApp {
             }
             Message::DrawerSetOptiScalerMode(v) => {
                 self.drawer_optiscaler_mode = v;
+                if let Some(ref sel_id) = self.selected_game_id {
+                    if let Some(g) = self.games.iter().find(|x| &x.id == sel_id) {
+                        let (live_fg, live_sr) = ini_editor::load_game_configs_for_mode(
+                            &PathBuf::from(&g.dll_dir),
+                            v && g.has_optiscaler,
+                        );
+                        if !self.drawer_fg_dirty {
+                            self.drawer_dfg_target_text = live_fg.dfg_target.to_string();
+                            self.drawer_manual_hz_text = live_fg.manual_hz.to_string();
+                            self.drawer_fg_edit = Some(live_fg);
+                        }
+                        if !self.drawer_sr_dirty {
+                            self.drawer_sr_edit = Some(live_sr);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::DrawerSetLegacyMonolithic(v) => {
+                self.drawer_legacy_monolithic = v;
                 Task::none()
             }
             Message::DrawerToggleAdvanced => {
@@ -1888,8 +1937,10 @@ impl LauncherApp {
                     self.drawer_dfg_target_text = fg.dfg_target.to_string();
                     self.drawer_manual_hz_text = fg.manual_hz.to_string();
                 }
+                let opti_mode = self.drawer_optiscaler_mode && g.has_optiscaler;
                 let fg_to_save = if self.drawer_fg_edit.is_some()
                     && (g.fg_installed
+                        || g.opti_fg_installed
                         || Path::new(&g.dll_dir).join("rdna3_mlfg.ini").is_file()
                         || self.drawer_fg_dirty)
                 {
@@ -1899,6 +1950,7 @@ impl LauncherApp {
                 };
                 let sr_to_save = if self.drawer_sr_edit.is_some()
                     && (g.sr_installed
+                        || g.opti_sr_installed
                         || Path::new(&g.dll_dir).join("noexcuse_sr.ini").is_file()
                         || self.drawer_sr_dirty)
                 {
@@ -1919,12 +1971,16 @@ impl LauncherApp {
                     async move {
                         tokio::task::spawn_blocking(move || {
                             if let Some(ref fg) = fg_to_save {
-                                if let Err(e) = ini_editor::save_fg_config(&dll_dir, fg) {
+                                if let Err(e) =
+                                    ini_editor::save_fg_config_for_mode(&dll_dir, fg, opti_mode)
+                                {
                                     return (id, fg_to_save, sr_to_save, Err(e));
                                 }
                             }
                             if let Some(ref sr) = sr_to_save {
-                                if let Err(e) = ini_editor::save_sr_config(&dll_dir, sr) {
+                                if let Err(e) =
+                                    ini_editor::save_sr_config_for_mode(&dll_dir, sr, opti_mode)
+                                {
                                     return (id, fg_to_save, sr_to_save, Err(e));
                                 }
                             }
@@ -1969,6 +2025,8 @@ impl LauncherApp {
                 let want_fg = self.drawer_want_fg;
                 let want_sr = self.drawer_want_sr;
                 let opti_mode = self.drawer_optiscaler_mode && g.has_optiscaler;
+                let legacy_monolithic = self.drawer_legacy_monolithic;
+                let is_rdna4 = self.gpu_info.is_rdna4;
                 let mut rel_fg = self.rel_fg.clone();
                 let mut rel_sr = self.rel_sr.clone();
                 let pkg_dir = self.paths.packages_dir.clone();
@@ -1985,6 +2043,35 @@ impl LauncherApp {
                 tokio::spawn(async move {
                     let client = updater::build_http_client();
                     let target_dir = PathBuf::from(&g.dll_dir);
+
+                    // Prevent double-proxy / hook crashes when switching a game with existing Standalone
+                    // NoExcuse proxies over to OptiScaler Plugin mode!
+                    if opti_mode && (g.fg_installed || g.sr_installed) {
+                        let _ = tx.send(JobUpdate::Log(
+                            "[INFO] Removing conflicting Standalone NoExcuse files before OptiScaler plugin install..."
+                                .into(),
+                        ));
+                        if let Err(e) = updater::uninstall_standalone_direct(
+                            &target_dir,
+                            g.fg_installed,
+                            g.sr_installed,
+                            &tx,
+                        )
+                        .await
+                        {
+                            let _ = tx.send(JobUpdate::Log(format!("[WARN] Conflict cleanup warning: {e}")));
+                        }
+                    }
+
+                    // If both FG + SR OptiScaler plugins are being installed and either core is missing,
+                    // download AMD FidelityFX SDK v2.4.0 once to extract both cores in a single pass.
+                    if opti_mode && want_fg && want_sr {
+                        if let Err(e) = updater::ensure_official_sdk_cores(&client, true, true, &tx).await {
+                            let _ = tx.send(JobUpdate::Log(format!("[ERROR] {e}")));
+                            let _ = tx.send(JobUpdate::Finished { ok: false, summary: e });
+                            return;
+                        }
+                    }
 
                     if want_fg {
                         if !rel_fg.is_cached {
@@ -2008,9 +2095,9 @@ impl LauncherApp {
                                     }),
                                 });
                                 let res = if opti_mode {
-                                    updater::install_optiscaler_plugin(pdir, &target_dir, true, &tx).await
+                                    updater::install_optiscaler_plugin(&client, pdir, &target_dir, true, is_rdna4, &tx).await
                                 } else {
-                                    updater::run_install_script(pdir, &target_dir, false, &tx).await
+                                    updater::run_install_script(pdir, &target_dir, false, legacy_monolithic, &tx).await
                                 };
                                 if let Err(e) = res {
                                     let _ = tx.send(JobUpdate::Log(format!("[ERROR] {e}")));
@@ -2049,9 +2136,9 @@ impl LauncherApp {
                                     }),
                                 });
                                 let res = if opti_mode {
-                                    updater::install_optiscaler_plugin(pdir, &target_dir, false, &tx).await
+                                    updater::install_optiscaler_plugin(&client, pdir, &target_dir, false, is_rdna4, &tx).await
                                 } else {
-                                    updater::run_install_script(pdir, &target_dir, false, &tx).await
+                                    updater::run_install_script(pdir, &target_dir, false, false, &tx).await
                                 };
                                 if let Err(e) = res {
                                     let _ = tx.send(JobUpdate::Log(format!("[ERROR] {e}")));
@@ -2096,9 +2183,8 @@ impl LauncherApp {
                 if !want_fg && !want_sr {
                     return Task::none();
                 }
-                let mut rel_fg = self.rel_fg.clone();
-                let mut rel_sr = self.rel_sr.clone();
-                let pkg_dir = self.paths.packages_dir.clone();
+                let rel_fg = self.rel_fg.clone();
+                let rel_sr = self.rel_sr.clone();
                 let tx = self.job_tx.clone();
 
                 let _ = tx.send(JobUpdate::Started {
@@ -2110,7 +2196,6 @@ impl LauncherApp {
                 });
 
                 tokio::spawn(async move {
-                    let client = updater::build_http_client();
                     let target_dir = PathBuf::from(&g.dll_dir);
                     let mut errors: Vec<String> = Vec::new();
 
@@ -2137,67 +2222,39 @@ impl LauncherApp {
                         }
                     } else {
                         if want_fg {
-                            let mut fg_dl_ok = true;
-                            if !rel_fg.is_cached {
-                                rel_fg = updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir).await;
-                                if !rel_fg.is_cached {
-                                    if let Err(e) = updater::download_and_verify_package(&client, &mut rel_fg, &pkg_dir, &tx, 5.0, 25.0).await {
-                                        let _ = tx.send(JobUpdate::Log(format!("[ERROR] FG package download failed: {e}")));
-                                        errors.push(format!("FG download: {e}"));
-                                        fg_dl_ok = false;
-                                    }
-                                }
-                            }
-                            if fg_dl_ok {
-                                match rel_fg.cached_path {
-                                    Some(ref pdir) => {
-                                        let _ = tx.send(JobUpdate::Progress {
-                                            progress: 45.0,
-                                            title: Some(format!("Uninstalling NoExcuse-FG from {}...", g.name)),
-                                        });
-                                        if let Err(e) = updater::run_install_script(pdir, &target_dir, true, &tx).await {
-                                            let _ = tx.send(JobUpdate::Log(format!("[ERROR] FG uninstall failed: {e}")));
-                                            errors.push(format!("FG uninstall: {e}"));
-                                        }
-                                    }
-                                    None => {
-                                        let msg = "NoExcuse-FG package not available in cache".to_string();
-                                        let _ = tx.send(JobUpdate::Log(format!("[ERROR] {msg}")));
-                                        errors.push(msg);
-                                    }
-                                }
+                            let _ = tx.send(JobUpdate::Progress {
+                                progress: 45.0,
+                                title: Some(format!("Uninstalling NoExcuse-FG from {}...", g.name)),
+                            });
+                            let res = if let Some(ref pdir) = rel_fg.cached_path {
+                                updater::run_install_script(pdir, &target_dir, true, false, &tx).await
+                            } else {
+                                let _ = tx.send(JobUpdate::Log(
+                                    "[INFO] Using offline direct uninstall for NoExcuse-FG...".into(),
+                                ));
+                                updater::uninstall_standalone_direct(&target_dir, true, false, &tx).await
+                            };
+                            if let Err(e) = res {
+                                let _ = tx.send(JobUpdate::Log(format!("[ERROR] FG uninstall failed: {e}")));
+                                errors.push(format!("FG uninstall: {e}"));
                             }
                         }
                         if want_sr {
-                            let mut sr_dl_ok = true;
-                            if !rel_sr.is_cached {
-                                rel_sr = updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir).await;
-                                if !rel_sr.is_cached {
-                                    if let Err(e) = updater::download_and_verify_package(&client, &mut rel_sr, &pkg_dir, &tx, 55.0, 25.0).await {
-                                        let _ = tx.send(JobUpdate::Log(format!("[ERROR] SR package download failed: {e}")));
-                                        errors.push(format!("SR download: {e}"));
-                                        sr_dl_ok = false;
-                                    }
-                                }
-                            }
-                            if sr_dl_ok {
-                                match rel_sr.cached_path {
-                                    Some(ref pdir) => {
-                                        let _ = tx.send(JobUpdate::Progress {
-                                            progress: 80.0,
-                                            title: Some(format!("Uninstalling NoExcuse-SR from {}...", g.name)),
-                                        });
-                                        if let Err(e) = updater::run_install_script(pdir, &target_dir, true, &tx).await {
-                                            let _ = tx.send(JobUpdate::Log(format!("[ERROR] SR uninstall failed: {e}")));
-                                            errors.push(format!("SR uninstall: {e}"));
-                                        }
-                                    }
-                                    None => {
-                                        let msg = "NoExcuse-SR package not available in cache".to_string();
-                                        let _ = tx.send(JobUpdate::Log(format!("[ERROR] {msg}")));
-                                        errors.push(msg);
-                                    }
-                                }
+                            let _ = tx.send(JobUpdate::Progress {
+                                progress: 80.0,
+                                title: Some(format!("Uninstalling NoExcuse-SR from {}...", g.name)),
+                            });
+                            let res = if let Some(ref pdir) = rel_sr.cached_path {
+                                updater::run_install_script(pdir, &target_dir, true, false, &tx).await
+                            } else {
+                                let _ = tx.send(JobUpdate::Log(
+                                    "[INFO] Using offline direct uninstall for NoExcuse-SR...".into(),
+                                ));
+                                updater::uninstall_standalone_direct(&target_dir, false, true, &tx).await
+                            };
+                            if let Err(e) = res {
+                                let _ = tx.send(JobUpdate::Log(format!("[ERROR] SR uninstall failed: {e}")));
+                                errors.push(format!("SR uninstall: {e}"));
                             }
                         }
                     }
@@ -3524,6 +3581,31 @@ fn lerp_resolved_theme(a: ResolvedTheme, b: ResolvedTheme, t: f32) -> ResolvedTh
         danger: lerp_color(a.danger, b.danger, t),
         radius: a.radius + (b.radius - a.radius) * t,
     }
+}
+
+#[cfg(windows)]
+fn open_uri_shell(uri: &str) -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let op: Vec<u16> = "open\0".encode_utf16().collect();
+    let target: Vec<u16> = uri.encode_utf16().chain(std::iter::once(0)).collect();
+    let res = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        ) as isize
+    };
+    res > 32
+}
+
+#[cfg(not(windows))]
+fn open_uri_shell(_uri: &str) -> bool {
+    false
 }
 
 fn split_launch_args(input: &str) -> Vec<String> {

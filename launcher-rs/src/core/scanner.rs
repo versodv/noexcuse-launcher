@@ -36,6 +36,12 @@ pub struct GameEntry {
     pub abi_status: String,
     #[serde(default)]
     pub has_optiscaler: bool,
+    /// "v10_ready", "v10_uninstalled", "legacy_v09", or "none"
+    #[serde(default)]
+    pub optiscaler_status: String,
+    /// Detected OptiScaler host proxy filename (e.g. "dxgi.dll", "winmm.dll", "OptiScaler.dll")
+    #[serde(default)]
+    pub optiscaler_proxy_dll: String,
     #[serde(default)]
     pub opti_fg_installed: bool,
     #[serde(default)]
@@ -157,8 +163,8 @@ fn is_noisy_subdir(leaf: &str) -> bool {
         "movies", "video", "videos", "audio", "sound", "sounds", "music", "localization",
         "locales", "crashreporter", "crashreport", "redengineerrorreporter", "shadercache",
         "shaders", "temp", "tmp", "logs", "screenshots", "save", "saves", "redist",
-        "_commonredist", "directx", "vcredist", "dotnet", "mods", "archive", "paks", "data",
-        "content", "assets", "textures", "meshes", "r6", "red4ext", "bonus", "soundtrack",
+        "_commonredist", "directx", "vcredist", "dotnet", "mods", "archive", "paks",
+        "textures", "meshes", "r6", "red4ext", "bonus", "soundtrack",
         "artbook", "support", "installers", "__installer", "backup", "backups", "original",
         "originals", "noexcuse", "node_modules", ".git", "build", "yedek", "belgeler",
     ];
@@ -215,15 +221,16 @@ pub fn clean_title_for_search(raw: &str) -> String {
 }
 
 #[derive(Debug, Default)]
-struct PeVersionInfo {
-    product_name: String,
-    product_version: String,
-    file_version: String,
-    file_description: String,
+pub struct PeVersionInfo {
+    pub product_name: String,
+    pub product_version: String,
+    pub file_version: String,
+    pub file_description: String,
+    pub original_filename: String,
 }
 
 #[cfg(windows)]
-fn read_pe_version(path: &Path) -> PeVersionInfo {
+pub fn read_pe_version(path: &Path) -> PeVersionInfo {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };
@@ -284,13 +291,90 @@ fn read_pe_version(path: &Path) -> PeVersionInfo {
             product_version: query_str("ProductVersion"),
             file_version: query_str("FileVersion"),
             file_description: query_str("FileDescription"),
+            original_filename: query_str("OriginalFilename"),
         }
     }
 }
 
 #[cfg(not(windows))]
-fn read_pe_version(_path: &Path) -> PeVersionInfo {
+pub fn read_pe_version(_path: &Path) -> PeVersionInfo {
     PeVersionInfo::default()
+}
+
+pub fn is_noexcuse_fg_pe(vi: &PeVersionInfo) -> bool {
+    let pn = vi.product_name.to_ascii_lowercase();
+    let fd = vi.file_description.to_ascii_lowercase();
+    pn.contains("noexcuse-fg")
+        || (pn.contains("noexcuse") && !pn.contains("noexcuse-sr"))
+        || fd.contains("ml frame generation")
+}
+
+pub fn is_noexcuse_sr_pe(vi: &PeVersionInfo) -> bool {
+    let pn = vi.product_name.to_ascii_lowercase();
+    let fd = vi.file_description.to_ascii_lowercase();
+    pn.contains("noexcuse-sr") || fd.contains("noexcuse-sr")
+}
+
+pub fn is_optiscaler_pe(vi: &PeVersionInfo) -> bool {
+    let of = vi.original_filename.to_ascii_lowercase();
+    let pn = vi.product_name.to_ascii_lowercase();
+    let fd = vi.file_description.to_ascii_lowercase();
+    of.contains("optiscaler") || pn.contains("optiscaler") || fd.contains("optiscaler")
+}
+
+fn detect_optiscaler_in_dir(dll_dir: &Path) -> (bool, String, String) {
+    let exists = |p: &Path| !is_excluded_path(p) && p.is_file();
+    let opti_dir = dll_dir.join("OptiScaler");
+    let opti_custom_dir = opti_dir.join("custom");
+    let has_opti_dir = !is_excluded_path(&opti_dir) && opti_dir.is_dir();
+    let has_opti_custom = !is_excluded_path(&opti_custom_dir) && opti_custom_dir.is_dir();
+    let has_opti_ini = exists(&dll_dir.join("OptiScaler.ini"));
+    let has_unrenamed_dll = exists(&dll_dir.join("OptiScaler.dll"));
+
+    let mut proxy_dll = String::new();
+    for cand in [
+        "dxgi.dll",
+        "winmm.dll",
+        "version.dll",
+        "dbghelp.dll",
+        "d3d12.dll",
+        "wininet.dll",
+        "winhttp.dll",
+        "OptiScaler.asi",
+    ] {
+        let cp = dll_dir.join(cand);
+        if exists(&cp) {
+            if cand.eq_ignore_ascii_case("OptiScaler.asi") {
+                proxy_dll = cand.to_string();
+                break;
+            }
+            let vi = read_pe_version(&cp);
+            if is_optiscaler_pe(&vi) {
+                proxy_dll = cand.to_string();
+                break;
+            }
+        }
+    }
+
+    if has_opti_custom || (has_opti_dir && (has_opti_ini || !proxy_dll.is_empty() || has_unrenamed_dll)) {
+        if !proxy_dll.is_empty() {
+            (true, "v10_ready".to_string(), proxy_dll)
+        } else if has_unrenamed_dll {
+            (true, "v10_uninstalled".to_string(), "OptiScaler.dll".to_string())
+        } else {
+            // OptiScaler v10 directory exists (e.g. custom folder or Wine/ASI loader)
+            (true, "v10_ready".to_string(), String::new())
+        }
+    } else if has_opti_ini && (!proxy_dll.is_empty() || has_unrenamed_dll) {
+        let host = if !proxy_dll.is_empty() {
+            proxy_dll
+        } else {
+            "OptiScaler.dll".to_string()
+        };
+        (false, "legacy_v09".to_string(), host)
+    } else {
+        (false, "none".to_string(), String::new())
+    }
 }
 
 fn pe_export_names(path: &Path) -> HashSet<String> {
@@ -666,26 +750,65 @@ fn scan_anticheat(root_dir: &Path, dll_dir: &Path) -> (bool, Vec<String>, Vec<St
     (detected, vendors, matches)
 }
 
+fn is_real_game_exe_name(nm: &str) -> bool {
+    if !nm.ends_with(".exe") {
+        return false;
+    }
+    if nm == "gamelaunchhelper.exe" {
+        return true;
+    }
+    for pat in [
+        "unins",
+        "crash",
+        "report",
+        "setup",
+        "helper",
+        "redist",
+        "dxweb",
+        "transpiler",
+        "unitycrash",
+        "vcredist",
+        "updater",
+        "cefprocess",
+        "easyanticheat",
+        "beservice",
+    ] {
+        if nm.contains(pat) {
+            return false;
+        }
+    }
+    true
+}
+
 fn find_ffx_dll_dir_recursive(root: &Path, max_depth: usize) -> Option<PathBuf> {
     if is_excluded_path(root) || !root.is_dir() {
         return None;
     }
     let mut q = VecDeque::from([(root.to_path_buf(), 0usize)]);
-    let mut best_mono: Option<PathBuf> = None;
-    let mut best_loader: Option<PathBuf> = None;
-    let mut best_opti: Option<PathBuf> = None;
+    // Score candidates so a real game binary directory (containing a game .exe) always beats
+    // stray plugin/SDK/nested subfolders without an .exe!
+    let mut best: Option<((u8, u8, usize), PathBuf)> = None;
     let mut visited = 0usize;
 
     while let Some((cur, depth)) = q.pop_front() {
-        if visited >= 2200 || is_excluded_path(&cur) {
+        if visited >= 2400 || is_excluded_path(&cur) {
             continue;
         }
         visited += 1;
         let Ok(rd) = fs::read_dir(&cur) else {
             continue;
         };
-        let (mut has_fg, mut has_sr, mut has_mono, mut has_loader, mut has_opti_ini, mut has_opti_dir) =
-            (false, false, false, false, false, false);
+        let (
+            mut has_fg,
+            mut has_sr,
+            mut has_mono,
+            mut has_loader,
+            mut has_opti_ini,
+            mut has_opti_dir,
+            mut has_opti_custom,
+            mut has_real_exe,
+        ) = (false, false, false, false, false, false, false, false);
+
         for e in rd.flatten() {
             let Ok(ft) = e.file_type() else {
                 continue;
@@ -706,30 +829,51 @@ fn find_ffx_dll_dir_recursive(root: &Path, max_depth: usize) -> Option<PathBuf> 
                     "amd_fidelityfx_dx12.dll" => has_mono = true,
                     "amd_fidelityfx_loader_dx12.dll" => has_loader = true,
                     "optiscaler.ini" => has_opti_ini = true,
-                    _ => {}
+                    _ => {
+                        if !has_real_exe && is_real_game_exe_name(&nm) {
+                            has_real_exe = true;
+                        }
+                    }
                 }
             } else if ft.is_dir() {
                 if nm == "optiscaler" {
                     has_opti_dir = true;
+                    if !is_excluded_path(&p.join("custom")) && p.join("custom").is_dir() {
+                        has_opti_custom = true;
+                    }
                 } else if depth < max_depth && !is_noisy_subdir(&nm) {
                     q.push_back((p, depth + 1));
                 }
             }
         }
-        if has_fg || has_sr {
-            return Some(cur);
-        }
-        if has_mono && best_mono.is_none() {
-            best_mono = Some(cur.clone());
-        }
-        if has_loader && best_loader.is_none() {
-            best_loader = Some(cur.clone());
-        }
-        if has_opti_ini && has_opti_dir && best_opti.is_none() {
-            best_opti = Some(cur);
+
+        let has_opti = has_opti_custom || (has_opti_dir && has_opti_ini);
+        let kind_rank: u8 = if has_fg || has_sr {
+            4
+        } else if has_mono {
+            3
+        } else if has_loader {
+            2
+        } else if has_opti {
+            1
+        } else {
+            0
+        };
+
+        if kind_rank > 0 {
+            let exe_rank: u8 = if has_real_exe { 1 } else { 0 };
+            let depth_inv = max_depth.saturating_sub(depth);
+            let score = (exe_rank, kind_rank, depth_inv);
+            if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
+                best = Some((score, cur));
+            }
+            // Fast-path exit only when we found a modular FG/SR directory alongside a real game .exe
+            if exe_rank == 1 && kind_rank == 4 {
+                break;
+            }
         }
     }
-    best_mono.or(best_loader).or(best_opti)
+    best.map(|(_, p)| p)
 }
 
 pub fn inspect_game(
@@ -768,8 +912,8 @@ pub fn inspect_game(
 
     let opti_dir = dll_dir.join("OptiScaler");
     let opti_custom_dir = opti_dir.join("custom");
-    let has_optiscaler = (!is_excluded_path(&opti_custom_dir) && opti_custom_dir.is_dir())
-        || (!is_excluded_path(&opti_dir) && opti_dir.is_dir() && exists(&dll_dir.join("OptiScaler.ini")));
+    let (has_optiscaler, optiscaler_status, optiscaler_proxy_dll) =
+        detect_optiscaler_in_dir(dll_dir);
 
     let layout = if has_fg_dll || has_sr_dll {
         "modular"
@@ -784,18 +928,8 @@ pub fn inspect_game(
     }
     .to_string();
 
-    let is_noexcuse_fg = |vi: &PeVersionInfo| -> bool {
-        let pn = vi.product_name.to_ascii_lowercase();
-        let fd = vi.file_description.to_ascii_lowercase();
-        pn.contains("noexcuse-fg")
-            || (pn.contains("noexcuse") && !pn.contains("noexcuse-sr"))
-            || fd.contains("ml frame generation")
-    };
-    let is_noexcuse_sr = |vi: &PeVersionInfo| -> bool {
-        let pn = vi.product_name.to_ascii_lowercase();
-        let fd = vi.file_description.to_ascii_lowercase();
-        pn.contains("noexcuse-sr") || fd.contains("noexcuse-sr")
-    };
+    let is_noexcuse_fg = is_noexcuse_fg_pe;
+    let is_noexcuse_sr = is_noexcuse_sr_pe;
 
     let mut fg_installed = false;
     let mut sr_installed = false;
@@ -995,6 +1129,8 @@ pub fn inspect_game(
         fg_supports_abi_v1,
         abi_status,
         has_optiscaler,
+        optiscaler_status,
+        optiscaler_proxy_dll,
         opti_fg_installed,
         opti_fg_version,
         opti_sr_installed,
@@ -1373,42 +1509,140 @@ pub fn scan_all_games(custom_folders: &[String], covers_dir: &Path) -> Vec<GameE
         }
     }
 
-    // 3. GOG Registry
+    // 2b. Epic Games Launcher v2 (installations.jsonl)
+    if let Some(local_app) = dirs::data_local_dir() {
+        let egl2_jsonl = local_app
+            .join("com.epicgames.eglv2")
+            .join("installations.jsonl");
+        if let Ok(raw) = fs::read_to_string(&egl2_jsonl) {
+            let mut active: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            for line in raw.lines() {
+                let t = line.trim();
+                if !t.starts_with('{') {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(t) {
+                    let Some(inst_id) = val.get("installationId").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    if val.get("deleted").and_then(|v| v.as_bool()) == Some(true) {
+                        active.remove(inst_id);
+                    } else if let Some(dir) = val.get("dir").and_then(|v| v.as_str()) {
+                        active.insert(inst_id.to_string(), dir.to_string());
+                    }
+                }
+            }
+            for dir in active.into_values() {
+                let p = PathBuf::from(&dir);
+                let leaf = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Epic Game");
+                let title = clean_title_for_search(leaf);
+                try_add_game(
+                    if title.is_empty() {
+                        leaf.to_string()
+                    } else {
+                        title
+                    },
+                    "Epic",
+                    &p,
+                    String::new(),
+                );
+            }
+        }
+    }
+
+    // 3. GOG / Ubisoft / EA / Rockstar Registry
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::ERROR_SUCCESS;
         use windows_sys::Win32::System::Registry::{
             RegCloseKey, RegEnumKeyW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
         };
-        for root_key in [
-            "SOFTWARE\\WOW6432Node\\GOG.com\\Games",
-            "SOFTWARE\\GOG.com\\Games",
-        ] {
-            let rk_w: Vec<u16> = root_key.encode_utf16().chain(std::iter::once(0)).collect();
-            unsafe {
-                let mut h_gog: HKEY = std::ptr::null_mut();
-                if RegOpenKeyExW(HKEY_LOCAL_MACHINE, rk_w.as_ptr(), 0, KEY_READ, &mut h_gog)
-                    == ERROR_SUCCESS
-                {
-                    let mut idx = 0u32;
-                    let mut sub = [0u16; 256];
-                    while RegEnumKeyW(h_gog, idx, sub.as_mut_ptr(), sub.len() as u32)
+        let mut enum_reg_games = |root_keys: &[&str],
+                                  name_val: Option<&str>,
+                                  path_val: &str,
+                                  source: &str| {
+            for root_key in root_keys {
+                let rk_w: Vec<u16> = root_key.encode_utf16().chain(std::iter::once(0)).collect();
+                unsafe {
+                    let mut h_root: HKEY = std::ptr::null_mut();
+                    if RegOpenKeyExW(HKEY_LOCAL_MACHINE, rk_w.as_ptr(), 0, KEY_READ, &mut h_root)
                         == ERROR_SUCCESS
                     {
-                        idx += 1;
-                        let end = sub.iter().position(|&c| c == 0).unwrap_or(sub.len());
-                        let sub_str = String::from_utf16_lossy(&sub[..end]);
-                        let full_sub = format!("{root_key}\\{sub_str}");
-                        let nm = read_reg_string(HKEY_LOCAL_MACHINE, &full_sub, "gameName");
-                        let pth = read_reg_string(HKEY_LOCAL_MACHINE, &full_sub, "path");
-                        if let (Some(nm), Some(pth)) = (nm, pth) {
-                            try_add_game(nm, "GOG", Path::new(&pth), String::new());
+                        let mut idx = 0u32;
+                        let mut sub = [0u16; 256];
+                        while RegEnumKeyW(h_root, idx, sub.as_mut_ptr(), sub.len() as u32)
+                            == ERROR_SUCCESS
+                        {
+                            idx += 1;
+                            let end = sub.iter().position(|&c| c == 0).unwrap_or(sub.len());
+                            let sub_str = String::from_utf16_lossy(&sub[..end]);
+                            let full_sub = format!("{root_key}\\{sub_str}");
+                            if let Some(pth) = read_reg_string(HKEY_LOCAL_MACHINE, &full_sub, path_val)
+                            {
+                                let p = PathBuf::from(&pth);
+                                let nm = name_val
+                                    .and_then(|nv| read_reg_string(HKEY_LOCAL_MACHINE, &full_sub, nv))
+                                    .unwrap_or_else(|| {
+                                        let leaf = p
+                                            .file_name()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or(&sub_str);
+                                        let pretty = clean_title_for_search(leaf);
+                                        if pretty.is_empty() {
+                                            leaf.to_string()
+                                        } else {
+                                            pretty
+                                        }
+                                    });
+                                try_add_game(nm, source, &p, String::new());
+                            }
                         }
+                        RegCloseKey(h_root);
                     }
-                    RegCloseKey(h_gog);
                 }
             }
-        }
+        };
+
+        enum_reg_games(
+            &[
+                "SOFTWARE\\WOW6432Node\\GOG.com\\Games",
+                "SOFTWARE\\GOG.com\\Games",
+            ],
+            Some("gameName"),
+            "path",
+            "GOG",
+        );
+        enum_reg_games(
+            &[
+                "SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs",
+                "SOFTWARE\\Ubisoft\\Launcher\\Installs",
+            ],
+            None,
+            "InstallDir",
+            "Ubisoft",
+        );
+        enum_reg_games(
+            &[
+                "SOFTWARE\\EA Games",
+                "SOFTWARE\\WOW6432Node\\EA Games",
+            ],
+            None,
+            "Install Dir",
+            "EA",
+        );
+        enum_reg_games(
+            &[
+                "SOFTWARE\\WOW6432Node\\Rockstar Games",
+                "SOFTWARE\\Rockstar Games",
+            ],
+            None,
+            "InstallFolder",
+            "Rockstar",
+        );
     }
 
     // 4. Common game roots across fixed drives + %LOCALAPPDATA% runtimes
@@ -1431,7 +1665,28 @@ pub fn scan_all_games(custom_folders: &[String], covers_dir: &Path) -> Vec<GameE
         .to_ascii_uppercase();
 
     for drive in get_fixed_drives() {
+        // Parse Xbox .GamingRoot if present on this drive (custom Xbox Game Pass install root)
+        let gr_file = drive.join(".GamingRoot");
+        if let Ok(bytes) = fs::read(&gr_file) {
+            if bytes.len() > 8 {
+                let u16s: Vec<u16> = bytes[8..]
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                let rel = String::from_utf16_lossy(&u16s)
+                    .trim_matches(|c: char| c == '\0' || c == ' ' || c == '\\' || c == '/')
+                    .to_string();
+                if !rel.is_empty() {
+                    let xbox_root = drive.join(rel);
+                    if !is_excluded_path(&xbox_root) && xbox_root.is_dir() {
+                        scan_roots.push((xbox_root, "Xbox"));
+                    }
+                }
+            }
+        }
         scan_roots.push((drive.join("Games"), "Local"));
+        scan_roots.push((drive.join("Oyunlar"), "Local"));
+        scan_roots.push((drive.join("PC Games"), "Local"));
         scan_roots.push((drive.join("XboxGames"), "Xbox"));
         scan_roots.push((drive.join("Epic Games"), "Epic"));
         scan_roots.push((drive.join("GOG Games"), "GOG"));
@@ -1441,6 +1696,9 @@ pub fn scan_all_games(custom_folders: &[String], covers_dir: &Path) -> Vec<GameE
             "Ubisoft",
         ));
         scan_roots.push((drive.join("Program Files (x86)\\DODI-Repacks"), "Local"));
+        scan_roots.push((drive.join("DODI-Repacks"), "Local"));
+        scan_roots.push((drive.join("Program Files (x86)\\FitGirl Repacks"), "Local"));
+        scan_roots.push((drive.join("FitGirl Repacks"), "Local"));
 
         let d_letter = drive
             .to_string_lossy()
@@ -1539,8 +1797,8 @@ pub fn scan_all_games(custom_folders: &[String], covers_dir: &Path) -> Vec<GameE
     }
 
     out.sort_by(|a, b| {
-        let am = a.fg_installed || a.sr_installed;
-        let bm = b.fg_installed || b.sr_installed;
+        let am = a.fg_installed || a.sr_installed || a.opti_fg_installed || a.opti_sr_installed;
+        let bm = b.fg_installed || b.sr_installed || b.opti_fg_installed || b.opti_sr_installed;
         bm.cmp(&am)
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
     });
@@ -1664,5 +1922,59 @@ mod tests {
         assert_eq!(compare_semver("1.5.9.5", "1.5.9.4"), 1);
         assert_eq!(compare_semver("1.5.9.0", "1.5.9"), 0);
         assert_eq!(compare_semver("v2.0.0+build.42", "2.0.0"), 0);
+    }
+
+    #[test]
+    fn scanner_finds_xbox_content_and_prefers_dir_with_real_exe() {
+        let tmp = std::env::temp_dir().join(format!("noexcuse_scan_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        // 1. Xbox Game Pass layout: <Game>\Content\Game.exe + amd_fidelityfx_dx12.dll
+        let xbox_game = tmp.join("XboxGame");
+        let xbox_content = xbox_game.join("Content");
+        fs::create_dir_all(&xbox_content).unwrap();
+        fs::write(xbox_content.join("Game.exe"), b"MZ").unwrap();
+        fs::write(xbox_content.join("amd_fidelityfx_dx12.dll"), b"MZ").unwrap();
+        assert_eq!(
+            find_ffx_dll_dir_recursive(&xbox_game, 5).as_deref(),
+            Some(xbox_content.as_path())
+        );
+
+        // 2. Multi-DLL scoring: root has Game.exe + monolithic DLL; nested subfolder has stray modular DLL without exe
+        let sp2 = tmp.join("SpiderMan2");
+        let stray_sub = sp2.join("SomePlugin").join("bin");
+        fs::create_dir_all(&stray_sub).unwrap();
+        fs::write(sp2.join("Spider-Man2.exe"), b"MZ").unwrap();
+        fs::write(sp2.join("amd_fidelityfx_dx12.dll"), b"MZ").unwrap();
+        fs::write(stray_sub.join("amd_fidelityfx_framegeneration_dx12.dll"), b"MZ").unwrap();
+        assert_eq!(
+            find_ffx_dll_dir_recursive(&sp2, 5).as_deref(),
+            Some(sp2.as_path())
+        );
+
+        // 3. OptiScaler custom folder without OptiScaler.ini is still discoverable
+        let opti_only = tmp.join("OptiOnlyGame");
+        fs::create_dir_all(opti_only.join("OptiScaler").join("custom")).unwrap();
+        fs::write(opti_only.join("OptiScaler.dll"), b"MZ").unwrap();
+        assert_eq!(
+            find_ffx_dll_dir_recursive(&opti_only, 5).as_deref(),
+            Some(opti_only.as_path())
+        );
+        let (has_opti, status, proxy) = detect_optiscaler_in_dir(&opti_only);
+        assert!(has_opti);
+        assert_eq!(status, "v10_uninstalled");
+        assert_eq!(proxy, "OptiScaler.dll");
+
+        // 4. Legacy OptiScaler v0.9.x (OptiScaler.ini + OptiScaler.dll, no OptiScaler/ subdir)
+        let v09 = tmp.join("LegacyOpti09");
+        fs::create_dir_all(&v09).unwrap();
+        fs::write(v09.join("OptiScaler.ini"), b"[Upscalers]\n").unwrap();
+        fs::write(v09.join("OptiScaler.dll"), b"MZ").unwrap();
+        let (has_opti_09, status_09, proxy_09) = detect_optiscaler_in_dir(&v09);
+        assert!(!has_opti_09);
+        assert_eq!(status_09, "legacy_v09");
+        assert_eq!(proxy_09, "OptiScaler.dll");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

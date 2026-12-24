@@ -1,5 +1,9 @@
-use crate::core::ini_editor::{ps_single_quote, run_elevated_powershell};
-use crate::core::scanner::{compare_semver, is_excluded_path};
+use crate::core::ini_editor::{
+    ps_single_quote, read_ini_value, run_elevated_powershell, write_ini_values,
+};
+use crate::core::scanner::{
+    compare_semver, is_excluded_path, is_noexcuse_fg_pe, is_noexcuse_sr_pe, read_pe_version,
+};
 use iced::futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -738,10 +742,17 @@ fn dir_needs_admin(dir: &Path) -> bool {
     }
 }
 
+pub const AMD_SDK_V240_ZIP_URL: &str =
+    "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v2.4.0.zip";
+#[cfg(not(test))]
+pub const DXC_ZIP_URL: &str =
+    "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2502/dxc_2025_02_20.zip";
+
 pub async fn run_install_script(
     pkg_dir: &Path,
     target_dir: &Path,
     uninstall: bool,
+    legacy_monolithic: bool,
     tx: &mpsc::UnboundedSender<JobUpdate>,
 ) -> Result<(), String> {
     if is_excluded_path(target_dir) {
@@ -751,22 +762,51 @@ pub async fn run_install_script(
     let script = pkg_dir.join("install_game.ps1");
     let script_txt = fs::read_to_string(&script).unwrap_or_default();
     let supports_exact = script_txt.contains("$ExactDir");
-    let ps_inner = format!(
-        "& {} -GameDir {}{} -NoGui{}; exit $LASTEXITCODE",
+    let supports_legacy = legacy_monolithic && !uninstall && script_txt.contains("$LegacyMonolithic");
+    let ps_invoke = format!(
+        "& {} -GameDir {}{}{} -NoGui",
         ps_single_quote(&script.to_string_lossy()),
         ps_single_quote(&target_dir.to_string_lossy()),
         if supports_exact { " -ExactDir" } else { "" },
-        if uninstall { " -Uninstall" } else { "" }
+        if supports_legacy {
+            " -LegacyMonolithic"
+        } else {
+            ""
+        },
+        // uninstall appended below
     );
+    let ps_invoke = if uninstall {
+        format!("{ps_invoke} -Uninstall")
+    } else {
+        ps_invoke
+    };
 
     if dir_needs_admin(target_dir) {
         let _ = tx.send(JobUpdate::Log(
             "[INFO] Target folder requires Administrator permission (UAC)...".into(),
         ));
-        let ps_clone = ps_inner.clone();
-        let rc = tokio::task::spawn_blocking(move || run_elevated_powershell(&ps_clone))
+        let uac_log = std::env::temp_dir().join(format!(
+            "noexcuse_uac_{}_{}.log",
+            std::process::id(),
+            chrono::Local::now().timestamp_millis()
+        ));
+        let ps_elevated = format!(
+            "$ErrorActionPreference = 'Continue'; try {{ {ps_invoke} *>&1 | Out-File -LiteralPath {} -Encoding utf8; $rc = $LASTEXITCODE; if ($null -eq $rc) {{ $rc = 0 }}; exit $rc }} catch {{ $_ | Out-String | Add-Content -LiteralPath {} -Encoding utf8; exit 1 }}",
+            ps_single_quote(&uac_log.to_string_lossy()),
+            ps_single_quote(&uac_log.to_string_lossy()),
+        );
+        let rc = tokio::task::spawn_blocking(move || run_elevated_powershell(&ps_elevated))
             .await
             .map_err(|e| format!("UAC task failed: {e}"))??;
+        if let Ok(captured) = fs::read_to_string(&uac_log) {
+            for line in captured.lines() {
+                let clean = line.trim().trim_start_matches('\u{feff}');
+                if !clean.is_empty() {
+                    let _ = tx.send(JobUpdate::Log(clean.to_string()));
+                }
+            }
+        }
+        let _ = fs::remove_file(&uac_log);
         if rc == 0 {
             let _ = tx.send(JobUpdate::Log(if uninstall {
                 "[OK] Elevated uninstall finished.".into()
@@ -778,6 +818,7 @@ pub async fn run_install_script(
         return Err(format!("Elevated installer failed (exit code {rc})"));
     }
 
+    let ps_inner = format!("{ps_invoke}; exit $LASTEXITCODE");
     let _ = tx.send(JobUpdate::Log(format!(
         "> powershell -NoProfile -ExecutionPolicy Bypass -Command \"{ps_inner}\""
     )));
@@ -849,6 +890,149 @@ pub async fn run_install_script(
     }
 }
 
+/// Offline-capable direct uninstaller for Standalone NoExcuse-FG / NoExcuse-SR files.
+/// Safely verifies PE version metadata before removing/restoring `.dll.old` / `_orig.dll` / `.dll.bak`,
+/// so uninstall works even without cached packages and OptiScaler installs can auto-clean conflicting proxies.
+pub async fn uninstall_standalone_direct(
+    target_dir: &Path,
+    uninstall_fg: bool,
+    uninstall_sr: bool,
+    tx: &mpsc::UnboundedSender<JobUpdate>,
+) -> Result<(), String> {
+    if is_excluded_path(target_dir) {
+        return Err("Access to this path is restricted.".into());
+    }
+
+    enum Action {
+        Restore { bak: PathBuf, dst: PathBuf, label: String },
+        Remove { path: PathBuf, label: String },
+    }
+
+    let mut actions: Vec<Action> = Vec::new();
+    let is_wrapper = |p: &Path| -> (bool, bool) {
+        let vi = read_pe_version(p);
+        (is_noexcuse_fg_pe(&vi), is_noexcuse_sr_pe(&vi))
+    };
+
+    let mut inspect_slot = |dll_name: &str, match_fg: bool, match_sr: bool| {
+        let cur = target_dir.join(dll_name);
+        let old = target_dir.join(format!("{dll_name}.old"));
+        let bak = target_dir.join(format!("{dll_name}.bak"));
+        let orig = target_dir.join(dll_name.replace(".dll", "_orig.dll"));
+
+        if cur.is_file() {
+            let (is_fg, is_sr) = is_wrapper(&cur);
+            if (match_fg && is_fg) || (match_sr && is_sr) {
+                let good_bak = [&orig, &old, &bak].into_iter().find(|cand| {
+                    if !cand.is_file() {
+                        return false;
+                    }
+                    let (bfg, bsr) = is_wrapper(cand);
+                    !bfg && !bsr
+                });
+                if let Some(b) = good_bak {
+                    let bname = b.file_name().and_then(|s| s.to_str()).unwrap_or("backup");
+                    actions.push(Action::Restore {
+                        bak: b.to_path_buf(),
+                        dst: cur,
+                        label: format!("[RESTORED] {dll_name} <- {bname}"),
+                    });
+                } else {
+                    actions.push(Action::Remove {
+                        path: cur,
+                        label: format!("[REMOVED] {dll_name} (NoExcuse proxy)"),
+                    });
+                }
+            }
+        }
+    };
+
+    if uninstall_fg {
+        for name in [
+            "version.dll",
+            "dxgi.dll",
+            "d3d12.dll",
+            "amd_fidelityfx_framegeneration_dx12.dll",
+            "amd_fidelityfx_dx12.dll",
+        ] {
+            inspect_slot(name, true, false);
+        }
+    }
+    if uninstall_sr {
+        for name in ["amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_dx12.dll"] {
+            inspect_slot(name, false, true);
+        }
+    }
+
+    if actions.is_empty() {
+        return Ok(());
+    }
+
+    if dir_needs_admin(target_dir) {
+        let _ = tx.send(JobUpdate::Log(
+            "[INFO] Direct cleanup requires Administrator permission (UAC)...".into(),
+        ));
+        let mut cmds = Vec::new();
+        for act in &actions {
+            match act {
+                Action::Restore { bak, dst, .. } => {
+                    cmds.push(format!(
+                        "Move-Item -Force -LiteralPath {} -Destination {}",
+                        ps_single_quote(&bak.to_string_lossy()),
+                        ps_single_quote(&dst.to_string_lossy()),
+                    ));
+                }
+                Action::Remove { path, .. } => {
+                    cmds.push(format!(
+                        "Remove-Item -Force -LiteralPath {}",
+                        ps_single_quote(&path.to_string_lossy()),
+                    ));
+                }
+            }
+        }
+        let ps_inner = format!(
+            "$ErrorActionPreference = 'Stop'; try {{ {}; exit 0 }} catch {{ exit 1 }}",
+            cmds.join("; ")
+        );
+        let rc = tokio::task::spawn_blocking(move || run_elevated_powershell(&ps_inner))
+            .await
+            .map_err(|e| format!("UAC task failed: {e}"))??;
+        if rc != 0 {
+            return Err(format!("Elevated cleanup failed (exit code {rc})"));
+        }
+    } else {
+        for act in &actions {
+            match act {
+                Action::Restore { bak, dst, .. } => {
+                    if dst.exists() {
+                        fs::remove_file(dst)
+                            .map_err(|e| format!("Failed to replace {}: {e}", dst.display()))?;
+                    }
+                    fs::rename(bak, dst).map_err(|e| {
+                        format!(
+                            "Failed to restore {} -> {}: {e}",
+                            bak.display(),
+                            dst.display()
+                        )
+                    })?;
+                }
+                Action::Remove { path, .. } => {
+                    fs::remove_file(path)
+                        .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+                }
+            }
+        }
+    }
+
+    for act in actions {
+        let lbl = match act {
+            Action::Restore { label, .. } | Action::Remove { label, .. } => label,
+        };
+        let _ = tx.send(JobUpdate::Log(lbl));
+    }
+    Ok(())
+}
+
 fn find_package_dll(pkg_dir: &Path, dll_name: &str) -> Option<PathBuf> {
     let direct = pkg_dir.join(dll_name);
     if direct.is_file() {
@@ -861,13 +1045,312 @@ fn find_package_dll(pkg_dir: &Path, dll_name: &str) -> Option<PathBuf> {
     None
 }
 
+fn is_official_fsr402_core(path: &Path) -> bool {
+    let Ok(md) = fs::metadata(path) else {
+        return false;
+    };
+    if !md.is_file() || md.len() < 15 * 1024 * 1024 {
+        return false;
+    }
+    let vi = read_pe_version(path);
+    !is_noexcuse_fg_pe(&vi) && vi.file_version.starts_with("4.0.2.")
+}
+
+fn is_official_fsr412_core(path: &Path) -> bool {
+    let Ok(md) = fs::metadata(path) else {
+        return false;
+    };
+    if !md.is_file() || md.len() < 40 * 1024 * 1024 || md.len() > 68 * 1024 * 1024 {
+        return false;
+    }
+    let vi = read_pe_version(path);
+    !is_noexcuse_sr_pe(&vi) && vi.file_version.starts_with("4.1.2.")
+}
+
+#[cfg(not(test))]
+async fn run_cmd_streaming(
+    mut cmd: tokio::process::Command,
+    tx: &mpsc::UnboundedSender<JobUpdate>,
+) -> Result<i32, String> {
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn process: {e}"))?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let tx_out = tx.clone();
+    let h_out = tokio::spawn(async move {
+        if let Some(out) = stdout {
+            let mut reader = BufReader::new(out).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if !line.trim().is_empty() {
+                    let _ = tx_out.send(JobUpdate::Log(line));
+                }
+            }
+        }
+    });
+    let tx_err = tx.clone();
+    let h_err = tokio::spawn(async move {
+        if let Some(err) = stderr {
+            let mut reader = BufReader::new(err).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if !line.trim().is_empty() {
+                    let _ = tx_err.send(JobUpdate::Log(format!("[ERR] {line}")));
+                }
+            }
+        }
+    });
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("Process wait failed: {e}"))?;
+    let _ = h_out.await;
+    let _ = h_err.await;
+    Ok(status.code().unwrap_or(-1))
+}
+
+/// Downloads official AMD FidelityFX SDK v2.4.0 (~242 MB) once and extracts whichever official core DLL(s)
+/// (`fsr402_core.dll` and/or `fsr412_core.dll`) are missing into their shared `%LOCALAPPDATA%` cache directories.
+pub async fn ensure_official_sdk_cores(
+    client: &reqwest::Client,
+    need_fg: bool,
+    need_sr: bool,
+    tx: &mpsc::UnboundedSender<JobUpdate>,
+) -> Result<(), String> {
+    let Some(local_app) = dirs::data_local_dir() else {
+        return Err("Could not resolve %LOCALAPPDATA% directory.".into());
+    };
+    let fg_dir = local_app.join("RDNA3-MLFG");
+    let sr_dir = local_app.join("FSR412_RDNA3_Opt");
+    let fg_core = fg_dir.join("fsr402_core.dll");
+    let sr_core = sr_dir.join("fsr412_core.dll");
+
+    let missing_fg = need_fg && !is_official_fsr402_core(&fg_core);
+    let missing_sr = need_sr && !is_official_fsr412_core(&sr_core);
+    if !missing_fg && !missing_sr {
+        return Ok(());
+    }
+
+    let _ = tx.send(JobUpdate::Log(
+        "[INFO] Downloading official AMD FidelityFX SDK v2.4.0 (~242 MB) to extract official FSR core DLL(s)...".into(),
+    ));
+    let tmp_zip = std::env::temp_dir().join(format!(
+        "FidelityFX-SDK-2.4.0-{}.zip",
+        std::process::id()
+    ));
+
+    let resp = client
+        .get(AMD_SDK_V240_ZIP_URL)
+        .send()
+        .await
+        .map_err(|e| format!("AMD SDK download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "AMD SDK download returned HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+    let total = resp.content_length().unwrap_or(254_000_000).max(1);
+    let mut out_file =
+        File::create(&tmp_zip).map_err(|e| format!("Failed to create temp SDK ZIP: {e}"))?;
+    let mut stream = resp.bytes_stream();
+    let mut got: u64 = 0;
+    let mut last_pct = 0u32;
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| format!("AMD SDK stream error: {e}"))?;
+        out_file
+            .write_all(&bytes)
+            .map_err(|e| format!("AMD SDK write error: {e}"))?;
+        got += bytes.len() as u64;
+        let pct = ((got * 100) / total).min(100) as u32;
+        if pct >= last_pct + 10 {
+            last_pct = pct;
+            let _ = tx.send(JobUpdate::Log(format!(
+                "  Downloading AMD FidelityFX SDK v2.4.0... {pct}%"
+            )));
+        }
+    }
+    drop(out_file);
+
+    let tmp_zip_clone = tmp_zip.clone();
+    let fg_core_clone = fg_core.clone();
+    let sr_core_clone = sr_core.clone();
+    let extract_res = tokio::task::spawn_blocking(move || -> Result<(bool, bool), String> {
+        let f = File::open(&tmp_zip_clone).map_err(|e| format!("Open SDK ZIP failed: {e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(f).map_err(|e| format!("Invalid AMD SDK ZIP: {e}"))?;
+        let mut got_fg = false;
+        let mut got_sr = false;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| format!("ZIP entry error: {e}"))?;
+            let name = entry
+                .name()
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let sz = entry.size();
+            if !got_fg
+                && name == "amd_fidelityfx_framegeneration_dx12.dll"
+                && sz >= 15 * 1024 * 1024
+                && !is_official_fsr402_core(&fg_core_clone)
+            {
+                if let Some(p) = fg_core_clone.parent() {
+                    fs::create_dir_all(p).map_err(|e| format!("mkdir failed: {e}"))?;
+                }
+                let mut out = File::create(&fg_core_clone)
+                    .map_err(|e| format!("create fsr402_core.dll failed: {e}"))?;
+                std::io::copy(&mut entry, &mut out)
+                    .map_err(|e| format!("extract fsr402_core.dll failed: {e}"))?;
+                drop(out);
+                if is_official_fsr402_core(&fg_core_clone) {
+                    got_fg = true;
+                } else {
+                    let _ = fs::remove_file(&fg_core_clone);
+                }
+            } else if !got_sr
+                && name == "amd_fidelityfx_upscaler_dx12.dll"
+                && sz >= 40 * 1024 * 1024
+                && !is_official_fsr412_core(&sr_core_clone)
+            {
+                if let Some(p) = sr_core_clone.parent() {
+                    fs::create_dir_all(p).map_err(|e| format!("mkdir failed: {e}"))?;
+                }
+                let mut out = File::create(&sr_core_clone)
+                    .map_err(|e| format!("create fsr412_core.dll failed: {e}"))?;
+                std::io::copy(&mut entry, &mut out)
+                    .map_err(|e| format!("extract fsr412_core.dll failed: {e}"))?;
+                drop(out);
+                if is_official_fsr412_core(&sr_core_clone) {
+                    got_sr = true;
+                } else {
+                    let _ = fs::remove_file(&sr_core_clone);
+                }
+            }
+            if got_fg && got_sr {
+                break;
+            }
+        }
+        Ok((got_fg, got_sr))
+    })
+    .await
+    .map_err(|e| format!("SDK extract task failed: {e}"))?;
+    let _ = fs::remove_file(&tmp_zip);
+    let (got_fg, got_sr) = extract_res?;
+
+    if got_fg {
+        let _ = tx.send(JobUpdate::Log(format!(
+            "[OK] Extracted official FSR 4.0.2 core -> {}",
+            fg_core.display()
+        )));
+    }
+    if got_sr {
+        let _ = tx.send(JobUpdate::Log(format!(
+            "[OK] Extracted official FSR 4.1.2 core -> {}",
+            sr_core.display()
+        )));
+    }
+    if need_fg && !is_official_fsr402_core(&fg_core) {
+        return Err("Failed to extract official AMD FSR 4.0.2 core DLL from SDK.".into());
+    }
+    if need_sr && !is_official_fsr412_core(&sr_core) {
+        return Err("Failed to extract official AMD FSR 4.1.2 core DLL from SDK.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+async fn ensure_dxc_exe(
+    client: &reqwest::Client,
+    tx: &mpsc::UnboundedSender<JobUpdate>,
+) -> Result<PathBuf, String> {
+    let Some(local_app) = dirs::data_local_dir() else {
+        return Err("Could not resolve %LOCALAPPDATA%.".into());
+    };
+    let cands = [
+        local_app.join("FSR412_RDNA3_Opt\\dxc\\bin\\x64\\dxc.exe"),
+        local_app.join("RDNA3-MLFG\\dxc\\bin\\x64\\dxc.exe"),
+    ];
+    for c in &cands {
+        if c.is_file() {
+            return Ok(c.clone());
+        }
+    }
+    if let Ok(path_env) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            let cand = dir.join("dxc.exe");
+            if cand.is_file() {
+                return Ok(cand);
+            }
+        }
+    }
+    let kits_root = Path::new("C:\\Program Files (x86)\\Windows Kits\\10\\bin");
+    if let Ok(rd) = fs::read_dir(kits_root) {
+        let mut versions: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        versions.sort();
+        for v in versions.into_iter().rev() {
+            let cand = v.join("x64\\dxc.exe");
+            if cand.is_file() {
+                return Ok(cand);
+            }
+        }
+    }
+
+    let _ = tx.send(JobUpdate::Log(
+        "[INFO] Downloading Microsoft DXC (dxc_2025_02_20.zip) for one-time local shader compilation...".into(),
+    ));
+    let dxc_dir = local_app.join("FSR412_RDNA3_Opt\\dxc");
+    let tmp_zip = local_app.join("FSR412_RDNA3_Opt\\dxc.zip");
+    if let Some(p) = tmp_zip.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let resp = client
+        .get(DXC_ZIP_URL)
+        .send()
+        .await
+        .map_err(|e| format!("DXC download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("DXC download returned HTTP {}", resp.status().as_u16()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("DXC read failed: {e}"))?;
+    fs::write(&tmp_zip, &bytes).map_err(|e| format!("DXC write failed: {e}"))?;
+
+    let tmp_clone = tmp_zip.clone();
+    let dir_clone = dxc_dir.clone();
+    let res = tokio::task::spawn_blocking(move || extract_zip_pure(&tmp_clone, &dir_clone))
+        .await
+        .map_err(|e| format!("DXC extract task error: {e}"))?;
+    let _ = fs::remove_file(&tmp_zip);
+    res?;
+
+    let exe = dxc_dir.join("bin\\x64\\dxc.exe");
+    if exe.is_file() {
+        Ok(exe)
+    } else {
+        Err("dxc.exe not found after extracting DXC archive.".into())
+    }
+}
+
 /// Install NoExcuse-FG or NoExcuse-SR directly into OptiScaler v10+'s `OptiScaler/custom/` plugin tree.
 /// - FG: `OptiScaler/custom/NoExcuse-FG/{ffx_fg,dlssg}/amd_fidelityfx_framegeneration_dx12.dll`
 /// - SR: `OptiScaler/custom/NoExcuse-SR/ffx/amd_fidelityfx_upscaler_dx12.dll`
+/// Also ensures both global FSR core DLLs + RDNA 2/3 shader caches exist and updates `OptiScaler.ini`
+/// default provider keys when still set to `auto`.
 pub async fn install_optiscaler_plugin(
+    client: &reqwest::Client,
     pkg_dir: &Path,
     target_dir: &Path,
     is_fg: bool,
+    is_rdna4: bool,
     tx: &mpsc::UnboundedSender<JobUpdate>,
 ) -> Result<(), String> {
     if is_excluded_path(target_dir) {
@@ -903,13 +1386,16 @@ pub async fn install_optiscaler_plugin(
         for dst in &dst_paths {
             let parent = dst.parent().unwrap_or(&plugin_root);
             cmds.push(format!(
-                "New-Item -ItemType Directory -Force -Path {} | Out-Null; Copy-Item -Force {} {}",
+                "New-Item -ItemType Directory -Force -Path {} | Out-Null; Copy-Item -Force -LiteralPath {} -Destination {}",
                 ps_single_quote(&parent.to_string_lossy()),
                 ps_single_quote(&src_dll.to_string_lossy()),
                 ps_single_quote(&dst.to_string_lossy()),
             ));
         }
-        let ps_inner = format!("{}; exit $LASTEXITCODE", cmds.join("; "));
+        let ps_inner = format!(
+            "$ErrorActionPreference = 'Stop'; try {{ {}; exit 0 }} catch {{ exit 1 }}",
+            cmds.join("; ")
+        );
         let rc = tokio::task::spawn_blocking(move || run_elevated_powershell(&ps_inner))
             .await
             .map_err(|e| format!("UAC task failed: {e}"))??;
@@ -934,89 +1420,140 @@ pub async fn install_optiscaler_plugin(
         )));
     }
 
-    // First-time users who only install via OptiScaler plugin may not yet have %LOCALAPPDATA%\RDNA3-MLFG\fsr402_core.dll
-    // (and local RDNA 2/3 shader packs). Automatically bootstrap them once via setup_shaders.ps1 -NoGui if missing!
-    if is_fg {
-        let core_ok = std::env::var_os("LOCALAPPDATA")
-            .map(|la| PathBuf::from(la).join("RDNA3-MLFG").join("fsr402_core.dll").is_file())
-            .unwrap_or(false);
-        let setup_ps1 = pkg_dir.join("setup_shaders.ps1");
-        if !core_ok && setup_ps1.is_file() {
-            let _ = tx.send(JobUpdate::Log(
-                "[INFO] %LOCALAPPDATA%\\RDNA3-MLFG\\fsr402_core.dll missing — running one-time core & shader setup..."
-                    .into(),
-            ));
-            let ps_inner = format!(
-                "& {} -NoGui; exit $LASTEXITCODE",
-                ps_single_quote(&setup_ps1.to_string_lossy())
-            );
-            let mut cmd = tokio::process::Command::new("powershell.exe");
-            cmd.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &ps_inner,
-            ])
-            .current_dir(pkg_dir)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-
-            #[cfg(windows)]
-            {
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
+    // Safely point OptiScaler.ini provider keys to NoExcuse when currently left at default `auto`
+    let opti_ini = target_dir.join("OptiScaler.ini");
+    if opti_ini.is_file() {
+        let (sec, key, val) = if is_fg {
+            ("FSRFG", "Provider", "NoExcuse-FG")
+        } else {
+            ("Upscalers", "Dx12Upscaler", "NoExcuse-SR")
+        };
+        let cur = read_ini_value(&opti_ini, sec, key, "auto");
+        if cur.is_empty() || cur.eq_ignore_ascii_case("auto") {
+            if write_ini_values(&opti_ini, sec, &[(key, val.to_string())]).is_ok() {
+                let _ = tx.send(JobUpdate::Log(format!(
+                    "[OK] OptiScaler.ini: [{sec}] {key}={val}"
+                )));
             }
+        }
+    }
 
-            let mut child = cmd
-                .spawn()
-                .map_err(|e| format!("Failed to start setup_shaders.ps1: {e}"))?;
-            let stdout = child.stdout.take();
-            let stderr = child.stderr.take();
-            let tx_out = tx.clone();
-            let h_out = tokio::spawn(async move {
-                if let Some(out) = stdout {
-                    let mut reader = BufReader::new(out).lines();
-                    while let Ok(Some(line)) = reader.next_line().await {
-                        if !line.trim().is_empty() {
-                            let _ = tx_out.send(JobUpdate::Log(line));
+    // Ensure global official core DLL + local RDNA 2/3 shader packs are ready for BOTH FG and SR!
+    #[cfg(test)]
+    let _ = (client, is_rdna4);
+    #[cfg(not(test))]
+    {
+        let Some(local_app) = dirs::data_local_dir() else {
+            return Ok(());
+        };
+
+        if is_fg {
+            let fg_cache = local_app.join("RDNA3-MLFG");
+            let core_path = fg_cache.join("fsr402_core.dll");
+            let core_ok = is_official_fsr402_core(&core_path);
+            let ver_ok = fs::read_to_string(fg_cache.join("shader_pack_ver.txt"))
+                .map(|s| s.trim() == "v1.5.6")
+                .unwrap_or(false);
+            let packs_ok = is_rdna4
+                || (ver_ok
+                    && fg_cache.join("rdna3_island.bin").is_file()
+                    && fg_cache.join("rdna2_shaders.bin").is_file()
+                    && fg_cache.join("rdna2_int8_shaders.bin").is_file()
+                    && fg_cache.join("rdna2_int8_static_shaders.bin").is_file());
+
+            if !core_ok || !packs_ok {
+                let _ = tx.send(JobUpdate::Log(
+                    "[INFO] Bootstrapping global FSR 4.0.2 core & shader cache in %LOCALAPPDATA%\\RDNA3-MLFG\\..."
+                        .into(),
+                ));
+                if !core_ok {
+                    ensure_official_sdk_cores(client, true, false, tx).await?;
+                }
+                if !is_rdna4 && !packs_ok {
+                    let setup_ps1 = pkg_dir.join("setup_shaders.ps1");
+                    if setup_ps1.is_file() {
+                        let ps_inner = format!(
+                            "& {} -OrigDll {} -OutDir {} -NoGui; exit $LASTEXITCODE",
+                            ps_single_quote(&setup_ps1.to_string_lossy()),
+                            ps_single_quote(&core_path.to_string_lossy()),
+                            ps_single_quote(&fg_cache.to_string_lossy()),
+                        );
+                        let mut cmd = tokio::process::Command::new("powershell.exe");
+                        cmd.args([
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-ExecutionPolicy",
+                            "Bypass",
+                            "-Command",
+                            &ps_inner,
+                        ])
+                        .current_dir(pkg_dir);
+                        let code = run_cmd_streaming(cmd, tx).await?;
+                        if code != 0 {
+                            return Err(format!("FG shader setup exited with code {code}"));
                         }
+                        let _ = fs::write(fg_cache.join("shader_pack_ver.txt"), "v1.5.6");
                     }
                 }
-            });
-            let tx_err = tx.clone();
-            let h_err = tokio::spawn(async move {
-                if let Some(err) = stderr {
-                    let mut reader = BufReader::new(err).lines();
-                    while let Ok(Some(line)) = reader.next_line().await {
-                        if !line.trim().is_empty() {
-                            let _ = tx_err.send(JobUpdate::Log(format!("[ERR] {line}")));
-                        }
-                    }
-                }
-            });
-            let status = child
-                .wait()
-                .await
-                .map_err(|e| format!("setup_shaders.ps1 wait failed: {e}"))?;
-            let _ = h_out.await;
-            let _ = h_err.await;
-            if !status.success() {
-                return Err(format!(
-                    "Core/shader setup exited with code {}",
-                    status.code().unwrap_or(-1)
+                let _ = tx.send(JobUpdate::Log(
+                    "[OK] Local FSR 4.0.2 core & shader packs ready in %LOCALAPPDATA%\\RDNA3-MLFG\\".into(),
                 ));
             }
-            let _ = tx.send(JobUpdate::Log(
-                "[OK] Local FSR 4.0.2 core & shader packs ready in %LOCALAPPDATA%\\RDNA3-MLFG\\".into(),
-            ));
+        } else {
+            let sr_cache = local_app.join("FSR412_RDNA3_Opt");
+            let core_path = sr_cache.join("fsr412_core.dll");
+            let bin_path = sr_cache.join("fsr412_rdna3_opt.bin");
+            let ver_path = sr_cache.join("shader_pack_ver.txt");
+            let core_ok = is_official_fsr412_core(&core_path);
+            let ver_ok = fs::read_to_string(&ver_path)
+                .map(|s| s.trim() == "v2.2.0")
+                .unwrap_or(false);
+            let bin_ok = fs::metadata(&bin_path)
+                .map(|m| m.is_file() && m.len() > 1024 * 1024)
+                .unwrap_or(false);
+            let packs_ok = is_rdna4 || (ver_ok && bin_ok);
+
+            if !core_ok || !packs_ok {
+                let _ = tx.send(JobUpdate::Log(
+                    "[INFO] Bootstrapping global FSR 4.1.2 core & 528-shader cache in %LOCALAPPDATA%\\FSR412_RDNA3_Opt\\..."
+                        .into(),
+                ));
+                if !core_ok {
+                    ensure_official_sdk_cores(client, false, true, tx).await?;
+                }
+                if !is_rdna4 && !packs_ok {
+                    let transpiler = pkg_dir.join("fsr412_transpiler.exe");
+                    let shaders_dir = pkg_dir.join("shaders");
+                    if transpiler.is_file() && shaders_dir.join("prepass_opt.hlsl").is_file() {
+                        let dxc_exe = ensure_dxc_exe(client, tx).await?;
+                        let _ = fs::create_dir_all(&sr_cache);
+                        let mut cmd = tokio::process::Command::new(&transpiler);
+                        cmd.arg(&core_path)
+                            .arg(&bin_path)
+                            .arg("--turbo")
+                            .arg("--dxc")
+                            .arg(&dxc_exe)
+                            .arg("--shaders")
+                            .arg(&shaders_dir)
+                            .current_dir(pkg_dir);
+                        let code = run_cmd_streaming(cmd, tx).await?;
+                        if code != 0 {
+                            return Err(format!("NoExcuse-SR shader transpilation exited with code {code}"));
+                        }
+                        let _ = fs::write(&ver_path, "v2.2.0");
+                    }
+                }
+                let _ = tx.send(JobUpdate::Log(
+                    "[OK] Local FSR 4.1.2 core & shader cache ready in %LOCALAPPDATA%\\FSR412_RDNA3_Opt\\".into(),
+                ));
+            }
         }
     }
     Ok(())
 }
 
-/// Remove `OptiScaler/custom/NoExcuse-FG` or `OptiScaler/custom/NoExcuse-SR`.
+/// Remove `OptiScaler/custom/NoExcuse-FG` or `OptiScaler/custom/NoExcuse-SR` and reset `OptiScaler.ini`
+/// back to `auto` if it pointed to the removed plugin.
 pub async fn uninstall_optiscaler_plugin(
     target_dir: &Path,
     is_fg: bool,
@@ -1032,15 +1569,12 @@ pub async fn uninstall_optiscaler_plugin(
             "[INFO] OptiScaler plugin folder already absent: {}",
             plugin_root.display()
         )));
-        return Ok(());
-    }
-
-    if dir_needs_admin(target_dir) {
+    } else if dir_needs_admin(target_dir) {
         let _ = tx.send(JobUpdate::Log(
             "[INFO] OptiScaler folder requires Administrator permission (UAC)...".into(),
         ));
         let ps_inner = format!(
-            "Remove-Item -Recurse -Force {}; exit $LASTEXITCODE",
+            "$ErrorActionPreference = 'Stop'; try {{ Remove-Item -Recurse -Force -LiteralPath {}; exit 0 }} catch {{ exit 1 }}",
             ps_single_quote(&plugin_root.to_string_lossy())
         );
         let rc = tokio::task::spawn_blocking(move || run_elevated_powershell(&ps_inner))
@@ -1049,15 +1583,35 @@ pub async fn uninstall_optiscaler_plugin(
         if rc != 0 {
             return Err(format!("Elevated OptiScaler plugin uninstall failed (exit code {rc})"));
         }
+        let _ = tx.send(JobUpdate::Log(format!(
+            "[OK] Removed OptiScaler plugin -> {}",
+            plugin_root.display()
+        )));
     } else {
         fs::remove_dir_all(&plugin_root)
             .map_err(|e| format!("Failed to remove {}: {e}", plugin_root.display()))?;
+        let _ = tx.send(JobUpdate::Log(format!(
+            "[OK] Removed OptiScaler plugin -> {}",
+            plugin_root.display()
+        )));
     }
 
-    let _ = tx.send(JobUpdate::Log(format!(
-        "[OK] Removed OptiScaler plugin -> {}",
-        plugin_root.display()
-    )));
+    let opti_ini = target_dir.join("OptiScaler.ini");
+    if opti_ini.is_file() {
+        let (sec, key, expected) = if is_fg {
+            ("FSRFG", "Provider", "NoExcuse-FG")
+        } else {
+            ("Upscalers", "Dx12Upscaler", "NoExcuse-SR")
+        };
+        let cur = read_ini_value(&opti_ini, sec, key, "");
+        if cur.eq_ignore_ascii_case(expected) {
+            if write_ini_values(&opti_ini, sec, &[(key, "auto".to_string())]).is_ok() {
+                let _ = tx.send(JobUpdate::Log(format!(
+                    "[OK] OptiScaler.ini: reset [{sec}] {key}=auto"
+                )));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1115,9 +1669,20 @@ mod tests {
         fs::write(pkg_fg.join("amd_fidelityfx_framegeneration_dx12.dll"), b"FG_BYTES").unwrap();
         fs::write(pkg_sr.join("amd_fidelityfx_upscaler_dx12.dll"), b"SR_BYTES").unwrap();
 
+        let client = build_http_client();
         let (tx, _rx) = mpsc::unbounded_channel();
-        install_optiscaler_plugin(&pkg_fg, &game_dir, true, &tx).await.unwrap();
-        install_optiscaler_plugin(&pkg_sr, &game_dir, false, &tx).await.unwrap();
+        // Create OptiScaler.ini with auto providers to also test INI auto-sync & reset
+        fs::write(
+            game_dir.join("OptiScaler.ini"),
+            "[Upscalers]\r\nDx12Upscaler=auto\r\n\r\n[FSRFG]\r\nProvider=auto\r\n",
+        )
+        .unwrap();
+        install_optiscaler_plugin(&client, &pkg_fg, &game_dir, true, true, &tx)
+            .await
+            .unwrap();
+        install_optiscaler_plugin(&client, &pkg_sr, &game_dir, false, true, &tx)
+            .await
+            .unwrap();
 
         let ffx_fg = game_dir.join("OptiScaler\\custom\\NoExcuse-FG\\ffx_fg\\amd_fidelityfx_framegeneration_dx12.dll");
         let dlssg = game_dir.join("OptiScaler\\custom\\NoExcuse-FG\\dlssg\\amd_fidelityfx_framegeneration_dx12.dll");
@@ -1125,11 +1690,27 @@ mod tests {
         assert_eq!(fs::read(&ffx_fg).unwrap(), b"FG_BYTES");
         assert_eq!(fs::read(&dlssg).unwrap(), b"FG_BYTES");
         assert_eq!(fs::read(&ffx_sr).unwrap(), b"SR_BYTES");
+        assert_eq!(
+            read_ini_value(&game_dir.join("OptiScaler.ini"), "FSRFG", "Provider", ""),
+            "NoExcuse-FG"
+        );
+        assert_eq!(
+            read_ini_value(&game_dir.join("OptiScaler.ini"), "Upscalers", "Dx12Upscaler", ""),
+            "NoExcuse-SR"
+        );
 
         uninstall_optiscaler_plugin(&game_dir, true, &tx).await.unwrap();
         uninstall_optiscaler_plugin(&game_dir, false, &tx).await.unwrap();
         assert!(!game_dir.join("OptiScaler\\custom\\NoExcuse-FG").exists());
         assert!(!game_dir.join("OptiScaler\\custom\\NoExcuse-SR").exists());
+        assert_eq!(
+            read_ini_value(&game_dir.join("OptiScaler.ini"), "FSRFG", "Provider", ""),
+            "auto"
+        );
+        assert_eq!(
+            read_ini_value(&game_dir.join("OptiScaler.ini"), "Upscalers", "Dx12Upscaler", ""),
+            "auto"
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

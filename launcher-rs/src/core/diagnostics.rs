@@ -332,9 +332,20 @@ pub fn create_support_bundle(
         } else {
             format!(" (proxy={})", g.fg_proxy_dll)
         };
-        let opti_tag = if g.has_optiscaler {
+        let opti_tag = if g.has_optiscaler || (!g.optiscaler_status.is_empty() && g.optiscaler_status != "none") {
+            let host = if g.optiscaler_proxy_dll.is_empty() {
+                "-"
+            } else {
+                g.optiscaler_proxy_dll.as_str()
+            };
             format!(
-                " Opti(FG={},SR={})",
+                " Opti[{}|{}](FG={},SR={})",
+                if g.optiscaler_status.is_empty() {
+                    "v10"
+                } else {
+                    g.optiscaler_status.as_str()
+                },
+                host,
                 if g.opti_fg_installed { g.opti_fg_version.as_str() } else { "none" },
                 if g.opti_sr_installed { g.opti_sr_version.as_str() } else { "none" },
             )
@@ -363,7 +374,13 @@ pub fn create_support_bundle(
 
         let include = match filter_game_id {
             Some(fid) => g.id == fid,
-            None => g.fg_installed || g.sr_installed,
+            None => {
+                g.fg_installed
+                    || g.sr_installed
+                    || g.opti_fg_installed
+                    || g.opti_sr_installed
+                    || g.has_optiscaler
+            }
         };
         if include {
             let ddir = PathBuf::from(&g.dll_dir);
@@ -372,6 +389,18 @@ pub fn create_support_bundle(
             add_file_to_zip(&mut zip, &ddir.join("noexcuse_sr.ini"), &format!("{prefix}/noexcuse_sr.ini"), opts);
             add_file_to_zip(&mut zip, &ddir.join("rdna_mlfg.log"), &format!("{prefix}/rdna_mlfg.log"), opts);
             add_file_to_zip(&mut zip, &ddir.join("fsr412_rdna3_opt.log"), &format!("{prefix}/fsr412_rdna3_opt.log"), opts);
+            // OptiScaler host & custom plugin logs/configs
+            add_file_to_zip(&mut zip, &ddir.join("OptiScaler.ini"), &format!("{prefix}/OptiScaler.ini"), opts);
+            add_file_to_zip(&mut zip, &ddir.join("OptiScaler.log"), &format!("{prefix}/OptiScaler.log"), opts);
+            let opti_fg_ffx = ddir.join("OptiScaler\\custom\\NoExcuse-FG\\ffx_fg");
+            let opti_fg_dlssg = ddir.join("OptiScaler\\custom\\NoExcuse-FG\\dlssg");
+            let opti_sr_ffx = ddir.join("OptiScaler\\custom\\NoExcuse-SR\\ffx");
+            add_file_to_zip(&mut zip, &opti_fg_ffx.join("rdna3_mlfg.ini"), &format!("{prefix}/opti_fg_ffx/rdna3_mlfg.ini"), opts);
+            add_file_to_zip(&mut zip, &opti_fg_ffx.join("rdna_mlfg.log"), &format!("{prefix}/opti_fg_ffx/rdna_mlfg.log"), opts);
+            add_file_to_zip(&mut zip, &opti_fg_dlssg.join("rdna3_mlfg.ini"), &format!("{prefix}/opti_fg_dlssg/rdna3_mlfg.ini"), opts);
+            add_file_to_zip(&mut zip, &opti_fg_dlssg.join("rdna_mlfg.log"), &format!("{prefix}/opti_fg_dlssg/rdna_mlfg.log"), opts);
+            add_file_to_zip(&mut zip, &opti_sr_ffx.join("noexcuse_sr.ini"), &format!("{prefix}/opti_sr_ffx/noexcuse_sr.ini"), opts);
+            add_file_to_zip(&mut zip, &opti_sr_ffx.join("fsr412_rdna3_opt.log"), &format!("{prefix}/opti_sr_ffx/fsr412_rdna3_opt.log"), opts);
         }
     }
 
