@@ -119,6 +119,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub auto_download_updates: bool,
     #[serde(default)]
+    pub include_prereleases: bool,
+    #[serde(default)]
     pub reduce_motion: bool,
     #[serde(default)]
     pub tray_behavior: TrayBehavior,
@@ -160,6 +162,7 @@ impl Default for AppSettings {
             language: Language::Tr,
             auto_check_updates: true,
             auto_download_updates: false,
+            include_prereleases: false,
             reduce_motion: false,
             tray_behavior: TrayBehavior::CloseToTray,
             start_with_windows: false,
@@ -332,6 +335,10 @@ impl AppSettings {
         }
         if let Some(v) = obj.get("autoDownloadUpdates").and_then(|x| x.as_bool()) {
             self.auto_download_updates = v;
+            recognized += 1;
+        }
+        if let Some(v) = obj.get("includePrereleases").and_then(|x| x.as_bool()) {
+            self.include_prereleases = v;
             recognized += 1;
         }
         if let Some(v) = obj.get("reduceMotion").and_then(|x| x.as_bool()) {

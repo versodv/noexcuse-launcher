@@ -54,9 +54,29 @@ pub fn view_updates<'a>(
         rt.preset.is_light,
     );
 
+    let is_pre_channel = app.settings.include_prereleases;
+    let channel_btn = |label: &'static str, enable_pre: bool| {
+        let active = is_pre_channel == enable_pre;
+        ripple(
+            button(text(label).size(12))
+                .padding([8, 12])
+                .style(move |_, st| rt.nav_button(active, st))
+                .on_press(Message::IncludePrereleasesToggled(enable_pre)),
+            10.0,
+            rt.preset.is_light,
+        )
+    };
+    let channel_switcher = row![
+        channel_btn(s.updates_channel_stable, false),
+        channel_btn(s.updates_channel_prerelease, true),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+
     let section_header = row![
         text(s.updates_title).size(22).color(rt.text_primary),
         horizontal_space(),
+        channel_switcher,
         check_btn,
         ripple(update_all_btn, 10.0, rt.preset.is_light),
     ]
@@ -296,24 +316,42 @@ fn release_card<'a>(
             })
     };
 
+    let mut title_row = row![
+        text(name).size(16).color(rt.text_primary),
+        container(text(ver_label).size(11).color(tint))
+            .padding([2, 9])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color { a: 0.16, ..tint })),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: 999.0.into(),
+                },
+                ..Default::default()
+            }),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    if ri.is_prerelease {
+        title_row = title_row.push(
+            container(text(s.updates_prerelease_badge).size(10).color(rt.warning))
+                .padding([2, 8])
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(Color { a: 0.16, ..rt.warning })),
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: 999.0.into(),
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
+
     let mut header = row![
         column![
-            row![
-                text(name).size(16).color(rt.text_primary),
-                container(text(ver_label).size(11).color(tint))
-                    .padding([2, 9])
-                    .style(move |_| container::Style {
-                        background: Some(Background::Color(Color { a: 0.16, ..tint })),
-                        border: Border {
-                            color: Color::TRANSPARENT,
-                            width: 0.0,
-                            radius: 999.0.into(),
-                        },
-                        ..Default::default()
-                    }),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
+            title_row,
             text(subtitle).size(12).color(rt.text_muted),
         ]
         .spacing(3),

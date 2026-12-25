@@ -91,6 +91,7 @@ jobs:
           - **Portable Archive:** ``$zipName`` *(standalone ``NoExcuseLauncher.exe`` + script installer)*
 
           ## Highlights
+          - **Pre-Release Channel (``Stable`` | ``Pre-Release``):** Switch between Stable and Pre-Release builds directly from the **Updates** header or **System → Startup & Behavior** to track, download, and install preview/test builds (e.g. ``v1.6.1-preview.1``) for **NoExcuse-FG**, **NoExcuse-SR**, and **NoExcuse Launcher** with separate per-channel ETag caching and ``PRE-RELEASE`` badges
           - **Native OptiScaler v10+ Plugin Support:** Automatically detects games with ``OptiScaler`` (including DLSS-only games without native FSR 3.1 DLLs), adds a **``Standalone`` | ``OptiScaler Plugin``** install target toggle in the Game Drawer, and installs/updates/uninstalls **NoExcuse-FG** (``OptiScaler\custom\NoExcuse-FG\{ffx_fg,dlssg}``) and **NoExcuse-SR** (``OptiScaler\custom\NoExcuse-SR\ffx``) in one click (including ``Update All``)
           - **Rate-Limit-Free GitHub Release Checks:** ETag ``304 Not Modified`` caching + web redirect fallback so release checks never stall on GitHub API rate limits
           - **Native Rust Desktop Engine (``iced``):** Zero Edge WebView2 or local HTTP server dependencies; fast cold startup, crisp SVG icons, frameless Windows 11 rounded window, and zero MinGW/pthread runtime dependencies

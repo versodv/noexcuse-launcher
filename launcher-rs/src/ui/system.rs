@@ -75,6 +75,12 @@ pub fn view_system<'a>(
                 Message::AutoCheckUpdatesToggled,
             ),
             toggle_row(
+                s.sys_include_prereleases,
+                s.sys_include_prereleases_desc,
+                app.settings.include_prereleases,
+                Message::IncludePrereleasesToggled,
+            ),
+            toggle_row(
                 s.sys_reduce_motion,
                 s.sys_reduce_motion_desc,
                 app.settings.reduce_motion,

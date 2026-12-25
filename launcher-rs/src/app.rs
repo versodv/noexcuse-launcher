@@ -252,6 +252,7 @@ pub enum Message {
     // Phase 3 / 4: System, Diagnostics, Cache Cleaner, Profile Backup, Startup
     StartWithWindowsToggled(bool),
     AutoCheckUpdatesToggled(bool),
+    IncludePrereleasesToggled(bool),
     ReduceMotionToggled(bool),
     RefreshCacheInfo,
     CacheInfoLoaded(CacheInfo),
@@ -468,14 +469,15 @@ impl LauncherApp {
             cache_task,
         ];
 
+        let include_pre = app.settings.include_prereleases;
         if auto_check {
             let check_task = Task::perform(
                 async move {
                     let client = updater::build_http_client();
                     let (fg, sr, ln) = tokio::join!(
-                        updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir),
-                        updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir),
-                        updater::fetch_latest_release(&client, "launcher", LAUNCHER_REPO, &pkg_dir),
+                        updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir, include_pre),
+                        updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir, include_pre),
+                        updater::fetch_latest_release(&client, "launcher", LAUNCHER_REPO, &pkg_dir, include_pre),
                     );
                     (fg, sr, ln)
                 },
@@ -1046,13 +1048,14 @@ impl LauncherApp {
             Message::CheckUpdates => {
                 self.checking_updates = true;
                 let pkg_dir = self.paths.packages_dir.clone();
+                let include_pre = self.settings.include_prereleases;
                 Task::perform(
                     async move {
                         let client = updater::build_http_client();
                         let (fg, sr, ln) = tokio::join!(
-                            updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir),
-                            updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir),
-                            updater::fetch_latest_release(&client, "launcher", LAUNCHER_REPO, &pkg_dir),
+                            updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir, include_pre),
+                            updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir, include_pre),
+                            updater::fetch_latest_release(&client, "launcher", LAUNCHER_REPO, &pkg_dir, include_pre),
                         );
                         (fg, sr, ln)
                     },
@@ -1077,6 +1080,7 @@ impl LauncherApp {
                     self.rel_sr.clone()
                 };
                 let pkg_dir = self.paths.packages_dir.clone();
+                let include_pre = self.settings.include_prereleases;
                 let tx = self.job_tx.clone();
                 let title = format!("Downloading NoExcuse-{} {}", comp.to_uppercase(), ri.latest_tag);
                 let _ = tx.send(JobUpdate::Started { title });
@@ -1084,7 +1088,7 @@ impl LauncherApp {
                     let client = updater::build_http_client();
                     if ri.zip_url.is_empty() {
                         let repo = if comp == "fg" { FG_REPO } else { SR_REPO };
-                        ri = updater::fetch_latest_release(&client, &comp, repo, &pkg_dir).await;
+                        ri = updater::fetch_latest_release(&client, &comp, repo, &pkg_dir, include_pre).await;
                     }
                     match updater::download_and_verify_package(&client, &mut ri, &pkg_dir, &tx, 0.0, 100.0).await {
                         Ok(_) => {
@@ -1123,9 +1127,10 @@ impl LauncherApp {
                 tokio::spawn(async move {
                     let client = updater::build_http_client();
                     let _ = tx.send(JobUpdate::Log("Checking latest FG & SR releases on GitHub...".into()));
+                    let include_pre = settings.include_prereleases;
                     let (fg_latest, sr_latest) = tokio::join!(
-                        updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir),
-                        updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir),
+                        updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir, include_pre),
+                        updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir, include_pre),
                     );
                     if !fg_latest.latest_tag.is_empty() {
                         rel_fg = fg_latest;
@@ -1362,6 +1367,7 @@ impl LauncherApp {
                     return Task::none();
                 }
                 let pkg_dir = self.paths.packages_dir.clone();
+                let include_pre = self.settings.include_prereleases;
                 let mut rel_ln = self.rel_launcher.clone();
                 let tx = self.job_tx.clone();
                 let _ = tx.send(JobUpdate::Started {
@@ -1375,6 +1381,7 @@ impl LauncherApp {
                             "launcher",
                             LAUNCHER_REPO,
                             &pkg_dir,
+                            include_pre,
                         )
                         .await;
                     }
@@ -2040,6 +2047,7 @@ impl LauncherApp {
                     },
                 });
 
+                let include_pre = self.settings.include_prereleases;
                 tokio::spawn(async move {
                     let client = updater::build_http_client();
                     let target_dir = PathBuf::from(&g.dll_dir);
@@ -2075,7 +2083,7 @@ impl LauncherApp {
 
                     if want_fg {
                         if !rel_fg.is_cached {
-                            rel_fg = updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir).await;
+                            rel_fg = updater::fetch_latest_release(&client, "fg", FG_REPO, &pkg_dir, include_pre).await;
                             if !rel_fg.is_cached {
                                 if let Err(e) = updater::download_and_verify_package(&client, &mut rel_fg, &pkg_dir, &tx, 5.0, 30.0).await {
                                     let _ = tx.send(JobUpdate::Log(format!("[ERROR] {e}")));
@@ -2116,7 +2124,7 @@ impl LauncherApp {
 
                     if want_sr {
                         if !rel_sr.is_cached {
-                            rel_sr = updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir).await;
+                            rel_sr = updater::fetch_latest_release(&client, "sr", SR_REPO, &pkg_dir, include_pre).await;
                             if !rel_sr.is_cached {
                                 if let Err(e) = updater::download_and_verify_package(&client, &mut rel_sr, &pkg_dir, &tx, 50.0, 25.0).await {
                                     let _ = tx.send(JobUpdate::Log(format!("[ERROR] {e}")));
@@ -2469,6 +2477,14 @@ impl LauncherApp {
                 self.settings.auto_check_updates = enable;
                 self.settings.save(&self.paths.settings_path);
                 Task::none()
+            }
+            Message::IncludePrereleasesToggled(enable) => {
+                if self.settings.include_prereleases == enable {
+                    return Task::none();
+                }
+                self.settings.include_prereleases = enable;
+                self.settings.save(&self.paths.settings_path);
+                self.update(Message::CheckUpdates)
             }
             Message::ReduceMotionToggled(enable) => {
                 self.settings.reduce_motion = enable;

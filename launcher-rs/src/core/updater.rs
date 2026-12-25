@@ -36,6 +36,8 @@ pub struct ReleaseInfo {
     pub expected_sha256: String,
     pub cached_path: Option<PathBuf>,
     pub is_cached: bool,
+    #[serde(default)]
+    pub is_prerelease: bool,
     pub error: Option<String>,
 }
 
@@ -123,23 +125,37 @@ struct CachedReleaseEntry {
     release: ReleaseInfo,
 }
 
-fn release_cache_path(pkg_root: &Path, comp: &str) -> PathBuf {
-    pkg_root.join(format!(".release_cache_{comp}.json"))
+fn release_cache_path(pkg_root: &Path, comp: &str, include_prereleases: bool) -> PathBuf {
+    if include_prereleases {
+        pkg_root.join(format!(".release_cache_{comp}_pre.json"))
+    } else {
+        pkg_root.join(format!(".release_cache_{comp}.json"))
+    }
 }
 
-fn load_release_cache(pkg_root: &Path, comp: &str) -> Option<CachedReleaseEntry> {
-    let raw = fs::read_to_string(release_cache_path(pkg_root, comp)).ok()?;
+fn load_release_cache(
+    pkg_root: &Path,
+    comp: &str,
+    include_prereleases: bool,
+) -> Option<CachedReleaseEntry> {
+    let raw = fs::read_to_string(release_cache_path(pkg_root, comp, include_prereleases)).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-fn save_release_cache(pkg_root: &Path, comp: &str, etag: &str, release: &ReleaseInfo) {
+fn save_release_cache(
+    pkg_root: &Path,
+    comp: &str,
+    include_prereleases: bool,
+    etag: &str,
+    release: &ReleaseInfo,
+) {
     let _ = fs::create_dir_all(pkg_root);
     let entry = CachedReleaseEntry {
         etag: etag.to_string(),
         release: release.clone(),
     };
     if let Ok(json) = serde_json::to_string(&entry) {
-        let _ = fs::write(release_cache_path(pkg_root, comp), json);
+        let _ = fs::write(release_cache_path(pkg_root, comp, include_prereleases), json);
     }
 }
 
@@ -230,10 +246,15 @@ pub async fn fetch_latest_release(
     comp: &str,
     repo: &str,
     pkg_root: &Path,
+    include_prereleases: bool,
 ) -> ReleaseInfo {
     let mut ri = cached_release_info(comp, repo, pkg_root);
-    let disk_cache = load_release_cache(pkg_root, comp);
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let disk_cache = load_release_cache(pkg_root, comp, include_prereleases);
+    let url = if include_prereleases {
+        format!("https://api.github.com/repos/{repo}/releases?per_page=10")
+    } else {
+        format!("https://api.github.com/repos/{repo}/releases/latest")
+    };
     let mut req = client
         .get(&url)
         .header("Accept", "application/vnd.github+json");
@@ -294,14 +315,48 @@ pub async fn fetch_latest_release(
         .unwrap_or("")
         .to_string();
 
-    let Ok(j) = resp.json::<serde_json::Value>().await else {
+    let Ok(raw_j) = resp.json::<serde_json::Value>().await else {
         ri.error = Some("Invalid GitHub JSON".into());
+        return ri;
+    };
+
+    let selected: Option<&serde_json::Value> = if include_prereleases {
+        raw_j.as_array().and_then(|arr| {
+            let mut best: Option<&serde_json::Value> = None;
+            for item in arr {
+                if item.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    continue;
+                }
+                let tag = item.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+                if tag.is_empty() {
+                    continue;
+                }
+                let replace = best
+                    .and_then(|b| b.get("tag_name").and_then(|v| v.as_str()))
+                    .map(|bt| compare_semver(tag, bt) > 0)
+                    .unwrap_or(true);
+                if replace {
+                    best = Some(item);
+                }
+            }
+            best
+        })
+    } else {
+        Some(&raw_j)
+    };
+
+    let Some(j) = selected else {
+        ri.error = Some("No published release yet".into());
         return ri;
     };
 
     if let Some(tag) = j.get("tag_name").and_then(|v| v.as_str()) {
         ri.latest_tag = tag.to_string();
     }
+    ri.is_prerelease = j
+        .get("prerelease")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     ri.title = j
         .get("name")
         .and_then(|v| v.as_str())
@@ -319,6 +374,7 @@ pub async fn fetch_latest_release(
         .to_string();
 
     if let Some(assets) = j.get("assets").and_then(|v| v.as_array()) {
+        let mut fallback_zip: Option<(String, String, u64)> = None;
         for a in assets {
             let nm = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let dl = a
@@ -327,10 +383,14 @@ pub async fn fetch_latest_release(
                 .unwrap_or("");
             let sz = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
             let nl = nm.to_ascii_lowercase();
-            if nl.ends_with(".zip") && ri.zip_url.is_empty() {
-                ri.zip_name = nm.to_string();
-                ri.zip_url = dl.to_string();
-                ri.zip_size = sz;
+            if nl.ends_with(".zip") {
+                if !nl.starts_with("optiscaler-plugin-") && ri.zip_url.is_empty() {
+                    ri.zip_name = nm.to_string();
+                    ri.zip_url = dl.to_string();
+                    ri.zip_size = sz;
+                } else if fallback_zip.is_none() {
+                    fallback_zip = Some((nm.to_string(), dl.to_string(), sz));
+                }
             } else if nl.ends_with(".exe") && nl.contains("setup") && ri.setup_url.is_empty() {
                 ri.setup_name = nm.to_string();
                 ri.setup_url = dl.to_string();
@@ -339,10 +399,17 @@ pub async fn fetch_latest_release(
                 ri.sums_url = dl.to_string();
             }
         }
+        if ri.zip_url.is_empty() {
+            if let Some((nm, dl, sz)) = fallback_zip {
+                ri.zip_name = nm;
+                ri.zip_url = dl;
+                ri.zip_size = sz;
+            }
+        }
     }
 
     refresh_local_cache_status(&mut ri, comp, pkg_root);
-    save_release_cache(pkg_root, comp, &etag, &ri);
+    save_release_cache(pkg_root, comp, include_prereleases, &etag, &ri);
     ri
 }
 
