@@ -154,6 +154,21 @@ fn apply_windows_rounded_corners(title: &str) {
 #[cfg(not(windows))]
 fn apply_windows_rounded_corners(_title: &str) {}
 
+#[cfg(windows)]
+fn is_window_maximized(title: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsZoomed};
+    let wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide_title.as_ptr());
+        !hwnd.is_null() && IsZoomed(hwnd) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn is_window_maximized(_title: &str) -> bool {
+    false
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectTab(NavTab),
@@ -282,6 +297,7 @@ pub struct LauncherApp {
     pub filter: LibraryFilter,
     pub activity: ActivityState,
     pub main_window_id: Option<window::Id>,
+    pub window_width: f32,
     pub tray_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TrayCommand>>>>,
     pub job_tx: mpsc::UnboundedSender<JobUpdate>,
     pub job_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<JobUpdate>>>>,
@@ -394,6 +410,7 @@ impl LauncherApp {
         let pkg_dir = paths.packages_dir.clone();
         let paths_for_cache = paths.clone();
         let auto_check = settings.auto_check_updates;
+        let (initial_window_width, _) = settings.window_bounds.initial_size();
 
         let app = Self {
             paths,
@@ -405,6 +422,7 @@ impl LauncherApp {
             filter: LibraryFilter::All,
             activity: ActivityState::default(),
             main_window_id: None,
+            window_width: initial_window_width,
             tray_rx: Arc::new(Mutex::new(Some(rx))),
             job_tx,
             job_rx: Arc::new(Mutex::new(Some(job_rx))),
@@ -846,7 +864,10 @@ impl LauncherApp {
                     .unwrap_or(false);
                 if is_double {
                     self.last_drag_press = None;
-                    self.with_window_id(window::toggle_maximize)
+                    self.with_window_id(|id| {
+                        window::change_mode(id, window::Mode::Windowed)
+                            .chain(window::toggle_maximize(id))
+                    })
                 } else {
                     self.last_drag_press = Some(now);
                     self.with_window_id(window::drag)
@@ -862,11 +883,15 @@ impl LauncherApp {
                     if to_tray {
                         window::change_mode(id, window::Mode::Hidden)
                     } else {
-                        window::minimize(id, true)
+                        window::change_mode(id, window::Mode::Windowed)
+                            .chain(window::minimize(id, true))
                     }
                 })
             }
-            Message::ToggleMaximizeWindow => self.with_window_id(window::toggle_maximize),
+            Message::ToggleMaximizeWindow => self.with_window_id(|id| {
+                window::change_mode(id, window::Mode::Windowed)
+                    .chain(window::toggle_maximize(id))
+            }),
             Message::CloseOrTrayWindow => {
                 if self.settings.tray_behavior == TrayBehavior::CloseToTray {
                     self.with_window_id(|id| window::change_mode(id, window::Mode::Hidden))
@@ -885,29 +910,30 @@ impl LauncherApp {
             Message::WindowResized(id, size) => {
                 self.main_window_id = Some(id);
                 if size.width >= 600.0 && size.height >= 400.0 {
-                    self.settings.window_bounds.w = size.width.clamp(920.0, 3840.0);
-                    self.settings.window_bounds.h = size.height.clamp(620.0, 2160.0);
-                    self.settings.window_bounds.valid = true;
+                    self.window_width = size.width;
+                    let maximized = is_window_maximized(&self.title());
+                    self.settings.window_bounds.maximized = maximized;
+                    if !maximized {
+                        self.settings.window_bounds.w = size.width.clamp(920.0, 3840.0);
+                        self.settings.window_bounds.h = size.height.clamp(620.0, 2160.0);
+                        self.settings.window_bounds.valid = true;
+                    }
                     self.settings.save(&self.paths.settings_path);
                 }
                 Task::none()
             }
             Message::TrayEvent(cmd) => match cmd {
                 TrayCommand::Open => self.with_window_id(|id| {
-                    Task::batch([
-                        window::change_mode(id, window::Mode::Windowed),
-                        window::minimize(id, false),
-                        window::gain_focus(id),
-                    ])
+                    window::change_mode(id, window::Mode::Windowed)
+                        .chain(window::minimize(id, false))
+                        .chain(window::gain_focus(id))
                 }),
                 TrayCommand::CheckUpdates => {
                     self.tab = NavTab::Updates;
                     let show = self.with_window_id(|id| {
-                        Task::batch([
-                            window::change_mode(id, window::Mode::Windowed),
-                            window::minimize(id, false),
-                            window::gain_focus(id),
-                        ])
+                        window::change_mode(id, window::Mode::Windowed)
+                            .chain(window::minimize(id, false))
+                            .chain(window::gain_focus(id))
                     });
                     let check = self.update(Message::CheckUpdates);
                     Task::batch([show, check])
@@ -2972,6 +2998,8 @@ impl LauncherApp {
         rt: ResolvedTheme,
         s: &'static i18n::Strings,
     ) -> Element<'a, Message> {
+        let compact_topbar = self.window_width < 1240.0;
+
         let search_box = container(
             row![
                 icons::search(rt.text_muted),
@@ -2994,7 +3022,11 @@ impl LauncherApp {
             .align_y(Alignment::Center),
         )
         .padding([3, 12])
-        .width(Length::Fixed(250.0))
+        .width(if compact_topbar {
+            Length::Fill
+        } else {
+            Length::Fixed(240.0)
+        })
         .style(move |_| container::Style {
             background: Some(Background::Color(Color { a: 0.72, ..rt.bg_surface })),
             border: Border {
@@ -3007,8 +3039,8 @@ impl LauncherApp {
 
         let pill_btn = |label: &'static str, f: LibraryFilter| {
             let active = self.filter == f;
-            let btn = button(text(label).size(12))
-                .padding([6, 12])
+            let btn = button(text(label).size(12).wrapping(text::Wrapping::None))
+                .padding(if compact_topbar { [5, 10] } else { [6, 12] })
                 .style(move |_, st| {
                     if active {
                         let mut style = rt.primary_button(st);
@@ -3100,12 +3132,13 @@ impl LauncherApp {
                 icons::download(if pending_count > 0 { rt.accent } else { rt.text_primary }),
                 text(update_label)
                     .size(13)
+                    .wrapping(text::Wrapping::None)
                     .color(if pending_count > 0 { rt.accent } else { rt.text_primary }),
             ]
             .spacing(7)
             .align_y(Alignment::Center),
         )
-        .padding([8, 15])
+        .padding(if compact_topbar { [7, 12] } else { [8, 15] })
         .style(move |_, st| rt.secondary_button(st));
         if !self.activity.running {
             update_raw = update_raw.on_press(Message::RunUpdateAll);
@@ -3113,7 +3146,39 @@ impl LauncherApp {
 
         let update_all_btn = ripple(update_raw, 10.0, rt.preset.is_light);
 
-        mouse_area(
+        let topbar_inner: Element<'a, Message> = if compact_topbar {
+            // Two-row responsive topbar for narrow windows / 720p-1080p high-DPI screens:
+            // Row 1 keeps clear of the 138px window controls; Row 2 uses full width for filter pills.
+            column![
+                container(
+                    row![search_box, view_toggle, update_all_btn]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill),
+                )
+                .padding(iced::Padding {
+                    top: 10.0,
+                    right: 144.0,
+                    bottom: 0.0,
+                    left: 22.0,
+                })
+                .width(Length::Fill),
+                container(
+                    row![filter_group, horizontal_space()]
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill),
+                )
+                .padding(iced::Padding {
+                    top: 6.0,
+                    right: 22.0,
+                    bottom: 6.0,
+                    left: 22.0,
+                })
+                .width(Length::Fill),
+            ]
+            .width(Length::Fill)
+            .into()
+        } else {
             container(
                 row![
                     search_box,
@@ -3132,10 +3197,13 @@ impl LauncherApp {
                 bottom: 6.0,
                 left: 22.0,
             })
-            .width(Length::Fill),
-        )
-        .on_press(Message::DragWindow)
-        .into()
+            .width(Length::Fill)
+            .into()
+        };
+
+        mouse_area(topbar_inner)
+            .on_press(Message::DragWindow)
+            .into()
     }
 
     fn view_sidebar<'a>(&'a self, rt: ResolvedTheme, s: &'static i18n::Strings) -> Element<'a, Message> {
@@ -3332,8 +3400,15 @@ impl LauncherApp {
         ]
         .spacing(4);
 
+        let theme_cols = if self.window_width < 1040.0 {
+            3usize
+        } else if self.window_width >= 1800.0 {
+            6usize
+        } else {
+            4usize
+        };
         let mut palette_rows = Column::new().spacing(12);
-        for chunk in THEME_PRESETS.chunks(4) {
+        for chunk in THEME_PRESETS.chunks(theme_cols) {
             let mut r = Row::new().spacing(12);
             for preset in chunk {
                 let selected = self.settings.theme.eq_ignore_ascii_case(preset.id);
@@ -3402,31 +3477,37 @@ impl LauncherApp {
         .width(Length::Fill)
         .style(move |_| rt.card_style());
 
-        let mut swatch_row = Row::new().spacing(8).align_y(Alignment::Center);
-        for (label, hex) in ACCENT_SWATCHES {
-            let active = self.settings.accent_color.eq_ignore_ascii_case(hex);
-            let swatch_color = theme::parse_hex_color(hex).unwrap_or(rt.accent);
-            let btn = ripple(
-                button(
-                    row![
-                        container(text("")).width(10).height(10).style(move |_| container::Style {
-                            background: Some(Background::Color(swatch_color)),
-                            border: Border { radius: 999.0.into(), ..Default::default() },
-                            ..Default::default()
-                        }),
-                        text(*label).size(12),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
-                )
-                .padding([6, 10])
-                .style(move |_, st| rt.nav_button(active, st))
-                .on_press(Message::PickAccentSwatch((*hex).to_string())),
-                12.0,
-                rt.preset.is_light,
-            );
-            swatch_row = swatch_row.push(btn);
+        let swatch_per_row = if self.window_width < 1180.0 { 4usize } else { ACCENT_SWATCHES.len() };
+        let mut swatch_col = Column::new().spacing(8);
+        for chunk in ACCENT_SWATCHES.chunks(swatch_per_row) {
+            let mut r = Row::new().spacing(8).align_y(Alignment::Center);
+            for (label, hex) in chunk {
+                let active = self.settings.accent_color.eq_ignore_ascii_case(hex);
+                let swatch_color = theme::parse_hex_color(hex).unwrap_or(rt.accent);
+                let btn = ripple(
+                    button(
+                        row![
+                            container(text("")).width(10).height(10).style(move |_| container::Style {
+                                background: Some(Background::Color(swatch_color)),
+                                border: Border { radius: 999.0.into(), ..Default::default() },
+                                ..Default::default()
+                            }),
+                            text(*label).size(12).wrapping(text::Wrapping::None),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6, 10])
+                    .style(move |_, st| rt.nav_button(active, st))
+                    .on_press(Message::PickAccentSwatch((*hex).to_string())),
+                    12.0,
+                    rt.preset.is_light,
+                );
+                r = r.push(btn);
+            }
+            swatch_col = swatch_col.push(r);
         }
+        let swatch_row = swatch_col;
 
         let accent_input = text_input(s.accent_hex_placeholder, &self.settings.accent_color)
             .on_input(Message::AccentHexChanged)

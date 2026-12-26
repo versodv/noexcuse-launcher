@@ -82,6 +82,59 @@ fn default_win_h() -> f32 {
     820.0
 }
 
+impl WindowBounds {
+    /// Returns a safe normal (non-maximized) startup window size.
+    /// Guards against older builds that accidentally persisted maximized
+    /// fullscreen dimensions (e.g. 2560x1392) into `w`/`h`.
+    pub fn initial_size(&self) -> (f32, f32) {
+        let (mut w, mut h) = if self.valid {
+            (self.w, self.h)
+        } else {
+            (default_win_w(), default_win_h())
+        };
+
+        // Guard against older builds that accidentally persisted maximized
+        // fullscreen dimensions (e.g. 2560x1392) AND ensure the startup window
+        // fits comfortably on smaller monitors (1366x768, 720p, high-DPI 1080p).
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::RECT;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SystemParametersInfoW, SPI_GETWORKAREA,
+            };
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            let ok = unsafe {
+                SystemParametersInfoW(
+                    SPI_GETWORKAREA,
+                    0,
+                    &mut rc as *mut RECT as *mut _,
+                    0,
+                ) != 0
+            };
+            if ok {
+                let work_w = (rc.right - rc.left) as f32;
+                let work_h = (rc.bottom - rc.top) as f32;
+                if work_w > 0.0 && work_h > 0.0 {
+                    if self.valid && (w >= work_w * 0.92 || h >= work_h * 0.92) {
+                        w = default_win_w();
+                        h = default_win_h();
+                    }
+                    let max_w = (work_w - 40.0).max(920.0);
+                    let max_h = (work_h - 40.0).max(620.0);
+                    w = w.min(max_w);
+                    h = h.min(max_h);
+                }
+            }
+        }
+        (w.clamp(920.0, 2200.0), h.clamp(620.0, 1400.0))
+    }
+}
+
 impl Default for WindowBounds {
     fn default() -> Self {
         Self {

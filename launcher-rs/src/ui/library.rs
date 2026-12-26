@@ -74,21 +74,25 @@ fn view_grid<'a>(
     games: &[&'a GameEntry],
     rt: ResolvedTheme,
 ) -> Element<'a, Message> {
-    let cols = match app.settings.card_size {
-        CardSize::Compact => 6usize,
-        CardSize::Normal => 5usize,
-        CardSize::Large => 4usize,
+    // Responsive column count & 2:3 poster aspect ratio based on actual window width
+    // (sidebar = 232px, horizontal padding = 22px * 2 = 44px, scrollbar margin ~ 8px)
+    let gap = 14.0_f32;
+    let avail_w = (app.window_width - 232.0 - 52.0).max(320.0);
+    let target_w = match app.settings.card_size {
+        CardSize::Compact => 162.0_f32,
+        CardSize::Normal => 194.0_f32,
+        CardSize::Large => 242.0_f32,
     };
-    let poster_h = match app.settings.card_size {
-        CardSize::Compact => 210.0,
-        CardSize::Normal => 262.0,
-        CardSize::Large => 308.0,
-    };
+    let cols = (((avail_w + gap) / (target_w + gap)).round() as usize).clamp(2, 14);
+    let card_w = ((avail_w - gap * (cols.saturating_sub(1) as f32)) / (cols as f32)).max(120.0);
+    // Cover textures are pre-cropped to 340x510 (2:3); keep poster height proportional
+    // so maximizing on 1440p/4K displays never stretches cover artwork horizontally.
+    let poster_h = (card_w * 1.46).round().clamp(180.0, 380.0);
 
-    let mut rows_col = Column::new().spacing(14).width(Length::Fill);
+    let mut rows_col = Column::new().spacing(gap).width(Length::Fill);
 
     for chunk in games.chunks(cols) {
-        let mut r = Row::new().spacing(14).width(Length::Fill);
+        let mut r = Row::new().spacing(gap).width(Length::Fill);
         for game in chunk {
             let card = build_poster_card(app, game, rt, poster_h);
             r = r.push(container(card).width(Length::FillPortion(1)));

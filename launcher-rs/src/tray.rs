@@ -4,6 +4,9 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEv
 
 pub const APP_ICON_BYTES: &[u8] = include_bytes!("../../assets/noexcuse.ico");
 
+#[cfg(windows)]
+pub const SHOW_WINDOW_EVENT_NAME: &str = "Local\\NoExcuseLauncher_Rust_ShowWindow\0";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     Open,
@@ -22,6 +25,39 @@ pub fn decode_app_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
 /// Returns a receiver that immediately yields `TrayCommand` on left-click or context menu selection.
 pub fn spawn_tray_thread() -> mpsc::UnboundedReceiver<TrayCommand> {
     let (tx, rx) = mpsc::unbounded_channel::<TrayCommand>();
+
+    #[cfg(windows)]
+    {
+        let tx_wake = tx.clone();
+        std::thread::Builder::new()
+            .name("ne-single-instance-wake".into())
+            .spawn(move || {
+                use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+                use windows_sys::Win32::System::Threading::{
+                    CreateEventW, WaitForSingleObject, INFINITE,
+                };
+
+                let name: Vec<u16> = SHOW_WINDOW_EVENT_NAME.encode_utf16().collect();
+                unsafe {
+                    let ev = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+                    if ev.is_null() {
+                        return;
+                    }
+                    loop {
+                        let res = WaitForSingleObject(ev, INFINITE);
+                        if res == WAIT_OBJECT_0 {
+                            if tx_wake.send(TrayCommand::Open).is_err() {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    let _ = CloseHandle(ev);
+                }
+            })
+            .ok();
+    }
 
     std::thread::Builder::new()
         .name("ne-tray".into())

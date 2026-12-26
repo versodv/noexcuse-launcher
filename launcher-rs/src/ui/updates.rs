@@ -30,6 +30,7 @@ pub fn view_updates<'a>(
                 s.btn_update_all.to_string()
             })
             .size(13)
+            .wrapping(text::Wrapping::None)
             .color(if pending_count > 0 { rt.accent } else { rt.text_primary }),
         ]
         .spacing(7)
@@ -43,9 +44,12 @@ pub fn view_updates<'a>(
 
     let check_btn = ripple(
         button(
-            row![icons::scan(rt.text_primary), text(s.btn_check_updates).size(12)]
-                .spacing(6)
-                .align_y(Alignment::Center),
+            row![
+                icons::scan(rt.text_primary),
+                text(s.btn_check_updates).size(12).wrapping(text::Wrapping::None),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
         )
         .padding([9, 14])
         .style(move |_, st| rt.secondary_button(st))
@@ -58,7 +62,7 @@ pub fn view_updates<'a>(
     let channel_btn = |label: &'static str, enable_pre: bool| {
         let active = is_pre_channel == enable_pre;
         ripple(
-            button(text(label).size(12))
+            button(text(label).size(12).wrapping(text::Wrapping::None))
                 .padding([8, 12])
                 .style(move |_, st| rt.nav_button(active, st))
                 .on_press(Message::IncludePrereleasesToggled(enable_pre)),
@@ -73,16 +77,35 @@ pub fn view_updates<'a>(
     .spacing(4)
     .align_y(Alignment::Center);
 
-    let section_header = row![
-        text(s.updates_title).size(22).color(rt.text_primary),
-        horizontal_space(),
-        channel_switcher,
-        check_btn,
-        ripple(update_all_btn, 10.0, rt.preset.is_light),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .width(Length::Fill);
+    let section_header: Element<'a, Message> = if app.window_width < 1140.0 {
+        column![
+            text(s.updates_title).size(22).color(rt.text_primary),
+            row![
+                channel_switcher,
+                horizontal_space(),
+                check_btn,
+                ripple(update_all_btn, 10.0, rt.preset.is_light),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        ]
+        .spacing(10)
+        .width(Length::Fill)
+        .into()
+    } else {
+        row![
+            text(s.updates_title).size(22).color(rt.text_primary),
+            horizontal_space(),
+            channel_switcher,
+            check_btn,
+            ripple(update_all_btn, 10.0, rt.preset.is_light),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+    };
 
     // Section 1: Component Releases with spacious Markdown-formatted release notes
     let comp_section = column![
