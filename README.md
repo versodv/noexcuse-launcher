@@ -64,7 +64,7 @@ Instead of manually copying DLLs, editing `.ini` files, or tracking GitHub updat
   - **NoExcuse-FG:** No shader build needed on RDNA 4 (native FP8). Built once on RDNA 3/3.5 & RDNA 2 into `%LOCALAPPDATA%\RDNA3-MLFG\`.
   - **NoExcuse-SR:** Builds 528 shared shaders once on RDNA 3 & RDNA 2 into `%LOCALAPPDATA%\FSR412_RDNA3_Opt\`. Automatically skipped on RDNA 4.
 - **Supported GPUs:**
-  - **AMD RDNA 4 (`RX 9000`):** Full **NoExcuse-FG** (Native FP8 `Auto / 2×–6×`) + **NoExcuse-SR** (safe Native FP8 passthrough for FSR 3.1 → FSR 4.1.2 upgrade & live RCAS).
+  - **AMD RDNA 4 (`RX 9000`):** Full **NoExcuse-FG** support (Native FP8 `Auto / 2×–6×`). **NoExcuse-SR is not recommended on RX 9000** — RDNA 4 already has native hardware FSR 4 via AMD Adrenalin and users have reported issues with NoExcuse-SR on RX 9000, so install **NoExcuse-FG only** on RDNA 4 GPUs.
   - **AMD RDNA 3 / 3.5 (`RX 7000` & handheld APUs):** Full **NoExcuse-FG** + **NoExcuse-SR** (`FSR4+`, `FSR4-`, `FSR4- Lite`, RCAS).
   - **AMD RDNA 2 (`RX 6000` & APUs):** Full **NoExcuse-FG** (live speed profiles) + **NoExcuse-SR**.
   - **NVIDIA / Intel / Pre-RDNA 2 AMD:** Not supported.
@@ -95,7 +95,7 @@ Outputs are placed in `dist\`:
 ## Related Projects
 
 - **[NoExcuse-FG](https://github.com/versodv/noexcuse-fg)** — Adaptive (`1.0×–6.0×`) & Fixed `2×–6×` ML Frame Generation for AMD RDNA 4, 3, and 2
-- **[NoExcuse-SR](https://github.com/versodv/noexcuse-sr)** — `FSR4+` / `FSR4−` / `FSR4− Lite` Super Resolution for AMD RDNA 3 & 2, plus automatic Native FP8 FSR 3.1 → FSR 4.1.2 upgrade & live RCAS on RDNA 4
+- **[NoExcuse-SR](https://github.com/versodv/noexcuse-sr)** — `FSR4+` / `FSR4−` / `FSR4− Lite` Super Resolution & live RCAS for AMD RDNA 3 & RDNA 2
 - **[NoExcuse-QC](https://github.com/versodv/NoExcuse-QC)** — Built-in low-latency render-queue controller (`QueueCut`) for DX12 games without native Anti-Lag 2
 
 ---

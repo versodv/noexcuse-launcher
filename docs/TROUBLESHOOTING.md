@@ -42,7 +42,7 @@ Check these 4 things in order:
 ## 4. RDNA 4 (`RX 9060 / 9070 / 9070 XT`) Notes
 
 - **NoExcuse-FG:** Automatically runs in **Native FP8 mode** (zero shader emulation, zero shader build needed — pure Adaptive / `2×–6×` MFG).
-- **NoExcuse-SR:** Automatically runs in **Native FP8 passthrough mode** (zero shader patching), while keeping **Monolithic FSR 3.1 → FSR 4.1.2 upgrade** and live pre-HUD **RCAS Sharpness** active.
+- **NoExcuse-SR:** **Not recommended on RX 9000.** RDNA 4 GPUs already have native hardware FSR 4 through AMD Adrenalin, and users have reported issues with NoExcuse-SR on RDNA 4. Install **NoExcuse-FG only** and keep the game's stock upscaler / Adrenalin FSR 4.
 
 ---
 
