@@ -531,7 +531,7 @@ pub fn view_game_drawer<'a>(
     mod_col = mod_col
         .push(
             row![
-                checkbox("NoExcuse-FG (2×–6× / DFG)", app.drawer_want_fg)
+                checkbox("NoExcuse-FG (Auto / 2×–6×)", app.drawer_want_fg)
                     .on_toggle(Message::DrawerToggleWantFg)
                     .size(16)
                     .text_size(12),
@@ -618,7 +618,7 @@ pub fn view_game_drawer<'a>(
         };
 
         let fg_modes = row![
-            mode_pill("DFG", fg_cfg.mode.eq_ignore_ascii_case("DFG"), Message::DrawerSetFgMode("DFG".into())),
+            mode_pill("Auto", fg_cfg.mode.eq_ignore_ascii_case("DFG"), Message::DrawerSetFgMode("DFG".into())),
             mode_pill("2×", fg_cfg.mode == "2x", Message::DrawerSetFgMode("2x".into())),
             mode_pill("3×", fg_cfg.mode == "3x", Message::DrawerSetFgMode("3x".into())),
             mode_pill("4×", fg_cfg.mode == "4x", Message::DrawerSetFgMode("4x".into())),
@@ -645,10 +645,28 @@ pub fn view_game_drawer<'a>(
         .spacing(10);
 
         if fg_cfg.mode.eq_ignore_ascii_case("DFG") {
-            cfg_col = cfg_col.push(t_row("DFG Auto", fg_cfg.dfg_auto, Message::DrawerSetDfgAuto));
+            let scaling_row = row![
+                text(s.drawer_dfg_scaling_label).size(12).color(rt.text_muted),
+                horizontal_space(),
+                mode_pill(
+                    s.drawer_dfg_adaptive_opt,
+                    fg_cfg.dfg_adaptive,
+                    Message::DrawerSetDfgAdaptive(true)
+                ),
+                mode_pill(
+                    s.drawer_dfg_step_opt,
+                    !fg_cfg.dfg_adaptive,
+                    Message::DrawerSetDfgAdaptive(false)
+                ),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            cfg_col = cfg_col.push(scaling_row);
+
+            cfg_col = cfg_col.push(t_row("Auto Target (VRR)", fg_cfg.dfg_auto, Message::DrawerSetDfgAuto));
             if !fg_cfg.dfg_auto {
                 let dfg_fps_row = row![
-                    text("DFG Target FPS").size(12).color(rt.text_muted),
+                    text("Target FPS").size(12).color(rt.text_muted),
                     horizontal_space(),
                     step_btn("-10", Message::DrawerSetDfgTarget(fg_cfg.dfg_target - 10)),
                     text_input("180", &app.drawer_dfg_target_text)
@@ -664,6 +682,23 @@ pub fn view_game_drawer<'a>(
                 cfg_col = cfg_col.push(dfg_fps_row);
             }
         }
+
+        let qc_block = column![
+            text(s.drawer_queuecut_label).size(11).color(rt.text_muted),
+            row![
+                mode_pill("Off", fg_cfg.queue_cut.eq_ignore_ascii_case("Off"), Message::DrawerSetQueueCut("Off".into())),
+                mode_pill("Auto", fg_cfg.queue_cut.eq_ignore_ascii_case("Auto"), Message::DrawerSetQueueCut("Auto".into())),
+                mode_pill("Conservative", fg_cfg.queue_cut.eq_ignore_ascii_case("Conservative"), Message::DrawerSetQueueCut("Conservative".into())),
+                mode_pill("Aggressive", fg_cfg.queue_cut.eq_ignore_ascii_case("Aggressive"), Message::DrawerSetQueueCut("Aggressive".into())),
+            ]
+            .spacing(5),
+            text(s.drawer_queuecut_hint)
+                .size(10)
+                .color(rt.text_muted)
+                .wrapping(text::Wrapping::Word),
+        ]
+        .spacing(5);
+        cfg_col = cfg_col.push(qc_block);
 
         cfg_col = cfg_col.push(
             column![
@@ -726,6 +761,22 @@ pub fn view_game_drawer<'a>(
                 .align_y(Alignment::Center);
                 cfg_col = cfg_col.push(manual_hz_row);
             }
+
+            let base_fps_row = row![
+                text(s.drawer_base_fps_label).size(12).color(rt.text_muted),
+                horizontal_space(),
+                step_btn("-10", Message::DrawerSetTargetBaseFps(fg_cfg.target_base_fps - 10)),
+                text_input("0", &app.drawer_target_base_fps_text)
+                    .on_input(Message::DrawerSetTargetBaseFpsText)
+                    .padding([5, 8])
+                    .size(12)
+                    .width(Length::Fixed(62.0))
+                    .style(move |_, st| rt.text_input_style(st)),
+                step_btn("+10", Message::DrawerSetTargetBaseFps(fg_cfg.target_base_fps + 10)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            cfg_col = cfg_col.push(base_fps_row);
 
             let sharp_display = if sr_cfg.sharpness == "0.00" {
                 "Off"
@@ -800,6 +851,13 @@ pub fn view_game_drawer<'a>(
                     mode_pill("Light", fg_cfg.theme.eq_ignore_ascii_case("light"), Message::DrawerSetOverlayTheme("light".into())),
                 ]
                 .spacing(5),
+                row![
+                    mode_pill("Aurora", fg_cfg.theme.eq_ignore_ascii_case("aurora"), Message::DrawerSetOverlayTheme("aurora".into())),
+                    mode_pill("Emerald", fg_cfg.theme.eq_ignore_ascii_case("emerald"), Message::DrawerSetOverlayTheme("emerald".into())),
+                    mode_pill("Amber", fg_cfg.theme.eq_ignore_ascii_case("amber"), Message::DrawerSetOverlayTheme("amber".into())),
+                    mode_pill("Sakura", fg_cfg.theme.eq_ignore_ascii_case("sakura"), Message::DrawerSetOverlayTheme("sakura".into())),
+                ]
+                .spacing(5),
             ]
             .spacing(5);
 
@@ -814,6 +872,7 @@ pub fn view_game_drawer<'a>(
                 .push(t_row("Halo / Head Guard (FgGuard)", fg_cfg.fg_guard, Message::DrawerSetFgGuard))
                 .push(t_row("Anti-Ghost MFG", fg_cfg.anti_ghost_mfg, Message::DrawerSetAntiGhost))
                 .push(t_row("HUD Fix", fg_cfg.hud_fix, Message::DrawerSetHudFix))
+                .push(t_row(s.drawer_upgrade_fsr31_label, fg_cfg.upgrade_fsr31, Message::DrawerSetUpgradeFsr31))
                 .push(t_row("High-Priority Present Queue", fg_cfg.high_prio_present_queue, Message::DrawerSetHighPrioQueue))
                 .push(t_row("Tear-Free Present", fg_cfg.tear_free, Message::DrawerSetTearFree))
                 .push(t_row("Block Input in Menu", fg_cfg.block_input, Message::DrawerSetBlockInput))

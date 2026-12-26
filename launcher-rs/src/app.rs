@@ -217,9 +217,14 @@ pub enum Message {
     GameCustomExePicked(String, Option<PathBuf>),
     ClearGameCustomExe(String),
     DrawerSetFgMode(String),
+    DrawerSetDfgAdaptive(bool),
     DrawerSetDfgAuto(bool),
     DrawerSetDfgTarget(i32),
     DrawerSetDfgTargetText(String),
+    DrawerSetTargetBaseFps(i32),
+    DrawerSetTargetBaseFpsText(String),
+    DrawerSetQueueCut(String),
+    DrawerSetUpgradeFsr31(bool),
     DrawerSetSrMode(String),
     DrawerSetSrSharpness(String),
     DrawerSetVrrMode(i32),
@@ -308,6 +313,7 @@ pub struct LauncherApp {
     pub drawer_args_edit: String,
     pub drawer_dfg_target_text: String,
     pub drawer_manual_hz_text: String,
+    pub drawer_target_base_fps_text: String,
     pub drawer_fg_edit: Option<FgConfig>,
     pub drawer_sr_edit: Option<SrConfig>,
     pub drawer_fg_dirty: bool,
@@ -426,6 +432,7 @@ impl LauncherApp {
             drawer_args_edit: String::new(),
             drawer_dfg_target_text: String::new(),
             drawer_manual_hz_text: String::new(),
+            drawer_target_base_fps_text: String::new(),
             drawer_fg_edit: None,
             drawer_sr_edit: None,
             drawer_fg_dirty: false,
@@ -972,6 +979,7 @@ impl LauncherApp {
                     if let Some(g) = self.games.iter().find(|x| &x.id == sel_id) {
                         self.drawer_dfg_target_text = g.fg_config.dfg_target.to_string();
                         self.drawer_manual_hz_text = g.fg_config.manual_hz.to_string();
+                        self.drawer_target_base_fps_text = g.fg_config.target_base_fps.to_string();
                         self.drawer_fg_edit = Some(g.fg_config.clone());
                         self.drawer_sr_edit = Some(g.sr_config.clone());
                         self.drawer_fg_dirty = false;
@@ -1434,6 +1442,7 @@ impl LauncherApp {
                         g.fg_installed && g.fg_is_monolithic && g.fg_proxy_dll.is_empty();
                     self.drawer_dfg_target_text = live_fg.dfg_target.to_string();
                     self.drawer_manual_hz_text = live_fg.manual_hz.to_string();
+                    self.drawer_target_base_fps_text = live_fg.target_base_fps.to_string();
                     self.drawer_fg_edit = Some(live_fg);
                     self.drawer_sr_edit = Some(live_sr);
                     self.drawer_fg_dirty = false;
@@ -1573,6 +1582,7 @@ impl LauncherApp {
                         if !self.drawer_fg_dirty {
                             self.drawer_dfg_target_text = live_fg.dfg_target.to_string();
                             self.drawer_manual_hz_text = live_fg.manual_hz.to_string();
+                            self.drawer_target_base_fps_text = live_fg.target_base_fps.to_string();
                             self.drawer_fg_edit = Some(live_fg);
                         }
                         if !self.drawer_sr_dirty {
@@ -1749,6 +1759,14 @@ impl LauncherApp {
                 }
                 Task::none()
             }
+            Message::DrawerSetDfgAdaptive(v) => {
+                if let Some(ref mut fg) = self.drawer_fg_edit {
+                    fg.dfg_adaptive = v;
+                    self.drawer_fg_dirty = true;
+                    self.drawer_status_msg = None;
+                }
+                Task::none()
+            }
             Message::DrawerSetDfgAuto(v) => {
                 if let Some(ref mut fg) = self.drawer_fg_edit {
                     fg.dfg_auto = v;
@@ -1774,6 +1792,46 @@ impl LauncherApp {
                     if let Ok(v) = digits.parse::<i32>() {
                         fg.dfg_target = v.clamp(40, 600);
                     }
+                    self.drawer_fg_dirty = true;
+                    self.drawer_status_msg = None;
+                }
+                Task::none()
+            }
+            Message::DrawerSetTargetBaseFps(v) => {
+                if let Some(ref mut fg) = self.drawer_fg_edit {
+                    let clamped = v.clamp(0, 360);
+                    fg.target_base_fps = clamped;
+                    self.drawer_target_base_fps_text = clamped.to_string();
+                    self.drawer_fg_dirty = true;
+                    self.drawer_status_msg = None;
+                }
+                Task::none()
+            }
+            Message::DrawerSetTargetBaseFpsText(raw) => {
+                let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).take(3).collect();
+                self.drawer_target_base_fps_text = digits.clone();
+                if let Some(ref mut fg) = self.drawer_fg_edit {
+                    if digits.is_empty() {
+                        fg.target_base_fps = 0;
+                    } else if let Ok(v) = digits.parse::<i32>() {
+                        fg.target_base_fps = v.clamp(0, 360);
+                    }
+                    self.drawer_fg_dirty = true;
+                    self.drawer_status_msg = None;
+                }
+                Task::none()
+            }
+            Message::DrawerSetQueueCut(mode) => {
+                if let Some(ref mut fg) = self.drawer_fg_edit {
+                    fg.queue_cut = ini_editor::normalize_queue_cut(&mode);
+                    self.drawer_fg_dirty = true;
+                    self.drawer_status_msg = None;
+                }
+                Task::none()
+            }
+            Message::DrawerSetUpgradeFsr31(v) => {
+                if let Some(ref mut fg) = self.drawer_fg_edit {
+                    fg.upgrade_fsr31 = v;
                     self.drawer_fg_dirty = true;
                     self.drawer_status_msg = None;
                 }
@@ -1941,8 +1999,11 @@ impl LauncherApp {
                 if let Some(ref mut fg) = self.drawer_fg_edit {
                     fg.dfg_target = fg.dfg_target.clamp(40, 600);
                     fg.manual_hz = fg.manual_hz.clamp(30, 600);
+                    fg.target_base_fps = fg.target_base_fps.clamp(0, 360);
+                    fg.queue_cut = ini_editor::normalize_queue_cut(&fg.queue_cut);
                     self.drawer_dfg_target_text = fg.dfg_target.to_string();
                     self.drawer_manual_hz_text = fg.manual_hz.to_string();
+                    self.drawer_target_base_fps_text = fg.target_base_fps.to_string();
                 }
                 let opti_mode = self.drawer_optiscaler_mode && g.has_optiscaler;
                 let fg_to_save = if self.drawer_fg_edit.is_some()

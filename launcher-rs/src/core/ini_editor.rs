@@ -6,15 +6,27 @@ fn default_true() -> bool {
     true
 }
 
+fn default_queue_cut() -> String {
+    "Auto".into()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FgConfig {
-    pub mode: String,         // "DFG", "2x", "3x", "4x", "5x", "6x"
+    pub mode: String,         // "DFG" (Auto), "2x", "3x", "4x", "5x", "6x"
     pub multiplier: i32,      // 2..=6
     pub vrr_mode: i32,        // 0 = Manual, 1 = Auto, 2 = Off
     pub manual_hz: i32,       // e.g. 144 (clamped 30..=600)
+    #[serde(default = "default_true")]
+    pub dfg_adaptive: bool,   // true = Fractional Adaptive 1.0x..6.0x, false = Classic Step 2x..6x
     pub dfg_auto: bool,
     pub dfg_target: i32,      // e.g. 180 (clamped 40..=600)
+    #[serde(default)]
+    pub target_base_fps: i32, // 0 = Off, 1..=360 optional base FPS cap
+    #[serde(default = "default_queue_cut")]
+    pub queue_cut: String,    // "Off", "Auto", "Conservative", "Aggressive"
+    #[serde(default = "default_true")]
+    pub upgrade_fsr31: bool,  // Auto-upgrade explicit FSR 3.1.6 FG -> FSR 4.0.2 MLFG
     pub depth_aware: bool,
     pub fg_guard: bool,
     pub anti_ghost_mfg: bool,
@@ -40,8 +52,12 @@ impl Default for FgConfig {
             multiplier: 2,
             vrr_mode: 1,
             manual_hz: 144,
+            dfg_adaptive: true,
             dfg_auto: true,
             dfg_target: 180,
+            target_base_fps: 0,
+            queue_cut: "Auto".into(),
+            upgrade_fsr31: true,
             depth_aware: false,
             fg_guard: false,
             anti_ghost_mfg: false,
@@ -58,6 +74,16 @@ impl Default for FgConfig {
             fps_counter: false,
             fps_counter_key: "PageUp".into(),
         }
+    }
+}
+
+pub fn normalize_queue_cut(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "disabled" => "Off".into(),
+        "2" | "conservative" | "cons" => "Conservative".into(),
+        "3" | "aggressive" | "aggr" => "Aggressive".into(),
+        "1" | "auto" | "" => "Auto".into(),
+        _ => "Auto".into(),
     }
 }
 
@@ -351,6 +377,15 @@ pub fn load_game_configs_for_mode(dll_dir: &Path, opti_mode: bool) -> (FgConfig,
         v.parse::<i32>().unwrap_or(0) != 0 || v.eq_ignore_ascii_case("true")
     };
 
+    let qc_raw = {
+        let primary = read_ini_value(&fg_ini, "Settings", "QueueCut", "");
+        if primary.is_empty() {
+            read_ini_value(&fg_ini, "Settings", "NoExcuseLL", "Auto")
+        } else {
+            primary
+        }
+    };
+
     let fg = FgConfig {
         mode,
         multiplier,
@@ -359,11 +394,18 @@ pub fn load_game_configs_for_mode(dll_dir: &Path, opti_mode: bool) -> (FgConfig,
             .parse()
             .unwrap_or(144)
             .clamp(30, 600),
+        dfg_adaptive: parse_bool("DfgAdaptive", "1"),
         dfg_auto: parse_bool("DfgAuto", "1"),
         dfg_target: read_ini_value(&fg_ini, "Settings", "DfgTargetFps", "180")
             .parse()
             .unwrap_or(180)
             .clamp(40, 600),
+        target_base_fps: read_ini_value(&fg_ini, "Settings", "TargetBaseFps", "0")
+            .parse()
+            .unwrap_or(0)
+            .clamp(0, 360),
+        queue_cut: normalize_queue_cut(&qc_raw),
+        upgrade_fsr31: parse_bool("UpgradeFsr31", "1"),
         depth_aware: parse_bool("DepthAwareMfg", "0"),
         fg_guard: parse_bool("FgGuardMfg", "0"),
         anti_ghost_mfg: parse_bool("AntiGhostMfg", "0"),
@@ -415,13 +457,17 @@ pub fn save_fg_config_for_mode(
         _ => ("DFG".to_string(), fg.multiplier.clamp(2, 6)),
     };
     let kvs: Vec<(&str, String)> = vec![
-        ("ConfigVersion", "158".to_string()),
+        ("ConfigVersion", "160".to_string()),
         ("FrameGenMode", ini_mode),
         ("FrameGenMultiplier", synced_mult.to_string()),
         ("AutoVrrCap", fg.vrr_mode.clamp(0, 2).to_string()),
         ("ManualVrrHz", fg.manual_hz.clamp(30, 600).to_string()),
+        ("DfgAdaptive", b(fg.dfg_adaptive)),
         ("DfgAuto", b(fg.dfg_auto)),
         ("DfgTargetFps", fg.dfg_target.clamp(40, 600).to_string()),
+        ("TargetBaseFps", fg.target_base_fps.clamp(0, 360).to_string()),
+        ("QueueCut", normalize_queue_cut(&fg.queue_cut)),
+        ("UpgradeFsr31", b(fg.upgrade_fsr31)),
         ("DepthAwareMfg", b(fg.depth_aware)),
         ("FgGuardMfg", b(fg.fg_guard)),
         ("AntiGhostMfg", b(fg.anti_ghost_mfg)),
@@ -547,6 +593,10 @@ mod tests {
         let fg = FgConfig::default();
         assert_eq!(fg.mode, "DFG");
         assert_eq!(fg.multiplier, 2);
+        assert!(fg.dfg_adaptive);
+        assert_eq!(fg.queue_cut, "Auto");
+        assert!(fg.upgrade_fsr31);
+        assert_eq!(fg.target_base_fps, 0);
         assert!(fg.hud_fix);
     }
 
@@ -575,7 +625,7 @@ mod tests {
         assert_eq!(raw_fg.matches("[Settings]").count(), 1);
         assert!(!raw_fg.starts_with('\u{feff}'));
         assert_eq!(read_ini_value(&fg_ini, "Settings", "HudFix", "0"), "1");
-        assert_eq!(read_ini_value(&fg_ini, "Settings", "ConfigVersion", ""), "158");
+        assert_eq!(read_ini_value(&fg_ini, "Settings", "ConfigVersion", ""), "160");
 
         save_sr_config(&dir, &sr).unwrap();
         let raw_sr = fs::read_to_string(&sr_ini).unwrap();
@@ -602,7 +652,7 @@ mod tests {
             };
             save_fg_config(&dir, &fg).unwrap();
             let fg_ini = dir.join("rdna3_mlfg.ini");
-            assert_eq!(read_ini_value(&fg_ini, "Settings", "ConfigVersion", ""), "158");
+            assert_eq!(read_ini_value(&fg_ini, "Settings", "ConfigVersion", ""), "160");
             assert_eq!(read_ini_value(&fg_ini, "Settings", "FrameGenMode", ""), expected_ini_mode);
             assert_eq!(
                 read_ini_value(&fg_ini, "Settings", "FrameGenMultiplier", ""),
@@ -711,6 +761,56 @@ mod tests {
         assert_eq!(loaded_fg.multiplier, 4);
         assert_eq!(loaded_sr.mode, "FSR4-");
         assert_eq!(loaded_sr.sharpness, "0.40");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v170_dfg_adaptive_queuecut_upgrade_fsr31_and_base_fps_round_trip() {
+        let dir = make_temp_dir("v170");
+        let fg_ini = dir.join("rdna3_mlfg.ini");
+
+        // Legacy NoExcuseLL fallback + numeric QueueCut + clamping
+        fs::write(
+            &fg_ini,
+            "[Settings]\r\nFrameGenMode=AUTO\r\nDfgAdaptive=0\r\nNoExcuseLL=3\r\nUpgradeFsr31=0\r\nTargetBaseFps=500\r\n",
+        )
+        .unwrap();
+        let (loaded, _) = load_game_configs(&dir);
+        assert_eq!(loaded.mode, "DFG");
+        assert!(!loaded.dfg_adaptive);
+        assert_eq!(loaded.queue_cut, "Aggressive");
+        assert!(!loaded.upgrade_fsr31);
+        assert_eq!(loaded.target_base_fps, 360);
+
+        // Save back and verify canonical INI keys and ConfigVersion=160
+        let fg = FgConfig {
+            dfg_adaptive: true,
+            queue_cut: "conservative".into(),
+            upgrade_fsr31: true,
+            target_base_fps: 90,
+            ..FgConfig::default()
+        };
+        save_fg_config(&dir, &fg).unwrap();
+        assert_eq!(read_ini_value(&fg_ini, "Settings", "ConfigVersion", ""), "160");
+        assert_eq!(read_ini_value(&fg_ini, "Settings", "DfgAdaptive", ""), "1");
+        assert_eq!(read_ini_value(&fg_ini, "Settings", "QueueCut", ""), "Conservative");
+        assert_eq!(read_ini_value(&fg_ini, "Settings", "UpgradeFsr31", ""), "1");
+        assert_eq!(read_ini_value(&fg_ini, "Settings", "TargetBaseFps", ""), "90");
+
+        let (reloaded, _) = load_game_configs(&dir);
+        assert!(reloaded.dfg_adaptive);
+        assert_eq!(reloaded.queue_cut, "Conservative");
+        assert!(reloaded.upgrade_fsr31);
+        assert_eq!(reloaded.target_base_fps, 90);
+
+        // Normalization edge cases
+        assert_eq!(normalize_queue_cut("0"), "Off");
+        assert_eq!(normalize_queue_cut("OFF"), "Off");
+        assert_eq!(normalize_queue_cut("1"), "Auto");
+        assert_eq!(normalize_queue_cut("2"), "Conservative");
+        assert_eq!(normalize_queue_cut("3"), "Aggressive");
+        assert_eq!(normalize_queue_cut("invalid"), "Auto");
 
         let _ = fs::remove_dir_all(&dir);
     }
