@@ -1,7 +1,9 @@
 # Design Proposal: Pre-Install Anti-Cheat Guard
 
 > [!IMPORTANT]
-> **Status:** **Implemented (Option B — Mandatory Warning Modal + Backend Enforcement).** Selected by maintainer: when anti-cheat artifacts are detected, the launcher displays a warning badge, drawer alert, and mandatory confirmation modal before installation, backed by HTTP `403` enforcement in `POST /api/install` and skipping in `POST /api/update-all` unless explicitly confirmed.
+> **Status:** **Implemented (Option B — Mandatory Warning Modal + Backend Enforcement).** Originally designed for the `v1.x` C++/WebView2 launcher and carried forward into the current native **Rust (`launcher-rs/`)** implementation: when anti-cheat artifacts are detected, the launcher displays a warning badge, drawer alert, and mandatory confirmation modal before installation, and skips flagged games in `Update All` unless explicitly confirmed.
+>
+> *Note: File paths (`src/game_scanner.h`, `ui/app.js`, `POST /api/install`) below reflect the original `v1.x` design document.*
 
 ## 1. Overview & Threat Model
 
